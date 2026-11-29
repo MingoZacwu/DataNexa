@@ -55,7 +55,8 @@ fn decimal_kind(precision: Option<i64>, scale: Option<i64>) -> ColumnKind {
             .map_or(1000, |precision| precision as u32),
         scale: scale
             .filter(|scale| *scale >= 0)
-            .map_or(1000, |scale| scale as u32),
+            .and_then(|scale| i32::try_from(scale).ok())
+            .unwrap_or(1000),
     }
 }
 
@@ -254,6 +255,7 @@ fn column_of(raw: &MySqlRow) -> Result<Column> {
             || extra.contains("stored generated")
             || extra.contains("virtual generated"),
         auto_increment: extra.contains("auto_increment"),
+        identity_always: false,
         has_default: metadata_optional_text(raw, "COLUMN_DEFAULT")
             .map_err(database_error)?
             .is_some()

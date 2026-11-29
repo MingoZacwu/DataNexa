@@ -25,6 +25,15 @@ fn text(max_bytes: usize, format: TextFormat) -> ColumnKind {
     ColumnKind::Text { max_bytes, format }
 }
 
+fn numeric_scale(modifier: i32) -> i32 {
+    let scale_bits = ((modifier - 4) as u32 & 0x7ff) as i32;
+    if scale_bits & 0x400 != 0 {
+        scale_bits - 0x800
+    } else {
+        scale_bits
+    }
+}
+
 /// Maps a built-in type by name. Only `pg_catalog` types are ever passed here,
 /// so the name alone identifies the type.
 fn column_kind(type_name: &str, modifier: i32) -> ColumnKind {
@@ -49,13 +58,12 @@ fn column_kind(type_name: &str, modifier: i32) -> ColumnKind {
                     scale: 1000,
                 }
             } else {
-                // PostgreSQL packs numeric(p,s) into atttypmod: the precision is
-                // the high 16 bits and the scale the low 16 bits, after the
-                // four-byte header.
+                // PostgreSQL stores precision in the high 16 bits and scale in
+                // a signed 11-bit field after the four-byte header.
                 let packed = (modifier - 4) as u32;
                 ColumnKind::Decimal {
                     precision: (packed >> 16) & 0xffff,
-                    scale: packed & 0xffff,
+                    scale: numeric_scale(modifier),
                 }
             }
         }
@@ -248,7 +256,10 @@ fn column_of(raw: &PgRow, primary_key: bool) -> Result<Column> {
         generated: !generated.is_empty(),
         // attidentity is 'a' for GENERATED ALWAYS and 'd' for BY DEFAULT.
         auto_increment: matches!(identity.as_str(), "a" | "d"),
-        has_default: raw.try_get::<bool, _>("has_default").map_err(database_error)?,
+        identity_always: identity == "a",
+        has_default: raw
+            .try_get::<bool, _>("has_default")
+            .map_err(database_error)?,
         on_update: false,
     })
 }
@@ -588,4 +599,91 @@ pub(super) async fn dml(connection: &mut PgConnection, prepared: &PreparedWrite)
         .await
         .map_err(database_error)?
         .rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numeric_modifier(precision: u16, scale: i16) -> i32 {
+        let packed = (u32::from(precision) << 16) | ((scale as u32) & 0x7ff);
+        packed as i32 + 4
+    }
+
+    fn identity_column(always: bool) -> Column {
+        Column {
+            name: "id".to_string(),
+            declared: "bigint".to_string(),
+            kind: ColumnKind::Integer {
+                min: i64::MIN as i128,
+                max: i64::MAX as i128,
+            },
+            nullable: false,
+            primary_key: true,
+            generated: false,
+            auto_increment: true,
+            identity_always: always,
+            has_default: false,
+            on_update: false,
+        }
+    }
+
+    fn insert_request() -> WriteRequest {
+        WriteRequest {
+            connection_id: "connection-1".to_string(),
+            operation: WriteOperation::Insert,
+            target_id: None,
+            schema: "public".to_string(),
+            table: "account".to_string(),
+            values: BTreeMap::from([("id".to_string(), WriteValue::Number("5".to_string()))]),
+            primary_key: BTreeMap::new(),
+            idempotency_key: "identity-test".to_string(),
+            reason: Some("test identity handling".to_string()),
+        }
+    }
+
+    #[test]
+    fn negative_numeric_scale_requires_an_exact_multiple() {
+        let modifier = numeric_modifier(2, -3);
+        assert_eq!(numeric_scale(modifier), -3);
+        let column = Column {
+            name: "amount".to_string(),
+            declared: "numeric(2,-3)".to_string(),
+            kind: column_kind("numeric", modifier),
+            nullable: true,
+            primary_key: false,
+            generated: false,
+            auto_increment: false,
+            identity_always: false,
+            has_default: false,
+            on_update: false,
+        };
+
+        for value in ["12000", "99000", "0", "-12000"] {
+            assert!(validate_value(&column, &WriteValue::Number(value.to_string())).is_ok());
+        }
+        for value in ["12", "12345", "100000", "12000.1"] {
+            assert!(validate_value(&column, &WriteValue::Number(value.to_string())).is_err());
+        }
+    }
+
+    #[test]
+    fn always_identity_values_are_not_insertable_but_by_default_values_are() {
+        let always = Metadata {
+            columns: vec![identity_column(true)],
+            fingerprint: String::new(),
+            warnings: Vec::new(),
+        };
+        let by_default = Metadata {
+            columns: vec![identity_column(false)],
+            fingerprint: String::new(),
+            warnings: Vec::new(),
+        };
+
+        assert!(matches!(
+            always.plan(&insert_request()),
+            Err(failure) if failure.code == "invalid_column"
+        ));
+        assert!(by_default.plan(&insert_request()).is_ok());
+    }
 }

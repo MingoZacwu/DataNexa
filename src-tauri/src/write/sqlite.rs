@@ -45,20 +45,12 @@ fn text_bytes(declared: &str) -> usize {
 }
 
 fn decimal_kind(declared: &str) -> ColumnKind {
-    match declared_numbers(declared).as_deref() {
-        Some([precision, scale, ..]) => ColumnKind::Decimal {
-            precision: *precision,
-            scale: *scale,
-        },
-        Some([precision]) => ColumnKind::Decimal {
-            precision: *precision,
-            scale: 0,
-        },
-        _ => ColumnKind::Decimal {
-            precision: 1000,
-            scale: 1000,
-        },
-    }
+    let (precision, scale) = match declared_numbers(declared).as_deref() {
+        Some([precision, scale, ..]) => (*precision, i32::try_from(*scale).unwrap_or(i32::MAX)),
+        Some([precision]) => (*precision, 0),
+        _ => (1000, 1000),
+    };
+    ColumnKind::SqliteNumericInteger { precision, scale }
 }
 
 /// SQLite has type affinity rather than types: the declared type is the only
@@ -217,6 +209,7 @@ fn column_of(raw: &sqlx::sqlite::SqliteRow) -> Result<Column> {
         primary_key,
         generated: matches!(hidden, 2 | 3),
         auto_increment: false,
+        identity_always: false,
         has_default: raw
             .try_get::<Option<String>, _>("dflt_value")
             .map_err(database_error)?
@@ -378,9 +371,10 @@ fn bind<'q>(
             (WriteValue::Null, _) => query.bind(Option::<String>::None),
             (WriteValue::Boolean(value), _) => query.bind(*value),
             (WriteValue::Number(text), ColumnKind::Integer { .. }) => query.bind(signed(text)?),
+            (WriteValue::Number(text), ColumnKind::SqliteNumericInteger { .. }) => {
+                query.bind(sqlite_numeric_integer(text)?)
+            }
             (WriteValue::Number(text), ColumnKind::Float) => query.bind(float(text)?),
-            // Decimal keeps its exact textual form; SQLite applies the column's
-            // NUMERIC affinity when it stores the bound text.
             (WriteValue::Number(text), _) => query.bind(text.as_str()),
             (WriteValue::Text(text), _) => query.bind(text.as_str()),
         };
@@ -448,4 +442,47 @@ pub(super) async fn dml(
         .await
         .map_err(database_error)?
         .rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decimal_column() -> Column {
+        Column {
+            name: "amount".to_string(),
+            declared: "DECIMAL(20,2)".to_string(),
+            kind: column_kind("DECIMAL(20,2)"),
+            nullable: true,
+            primary_key: false,
+            generated: false,
+            auto_increment: false,
+            identity_always: false,
+            has_default: false,
+            on_update: false,
+        }
+    }
+
+    #[test]
+    fn numeric_values_must_be_exact_signed_64_bit_integers() {
+        let column = decimal_column();
+        assert!(validate_value(&column, &WriteValue::Number("12.00".to_string())).is_ok());
+        assert!(validate_value(
+            &column,
+            &WriteValue::Number("9223372036854775807".to_string())
+        )
+        .is_ok());
+        assert!(validate_value(&column, &WriteValue::Number("12.34".to_string())).is_err());
+        assert!(validate_value(
+            &column,
+            &WriteValue::Number("9223372036854775808".to_string())
+        )
+        .is_err());
+        assert!(validate_value(
+            &column,
+            &WriteValue::Number("12345678901234567890".to_string())
+        )
+        .is_err());
+        assert_eq!(sqlite_numeric_integer("12.00").unwrap(), 12);
+    }
 }
