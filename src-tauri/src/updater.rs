@@ -201,6 +201,10 @@ async fn install_downloaded(
 ) -> anyhow::Result<()> {
     let state = app.state::<std::sync::Arc<AppState>>();
     if !state.writes.drain(crate::WRITE_DRAIN_TIMEOUT).await {
+        // `drain` closes admission before it waits. The update is abandoned
+        // when it times out, so admission has to come back or this session can
+        // no longer accept any write.
+        state.writes.resume_admission();
         return Err(anyhow::anyhow!(
             "Application update blocked because writes have not safely drained."
         ));

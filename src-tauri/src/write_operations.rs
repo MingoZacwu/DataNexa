@@ -90,8 +90,9 @@ pub struct WriteStatus {
     pub outcome_unknown: bool,
 }
 
-/// Local approval IPC only. Row values may contain PII; the approval window must
-/// mask them by default and must never persist, log, or broadcast this DTO.
+/// Local approval IPC only. Row values are shown to the approver because the
+/// decision is about those values; this DTO must never be persisted, logged, or
+/// broadcast outside the approval window.
 #[derive(Clone, Serialize)]
 pub struct WriteApprovalDto {
     pub request: WriteStatus,
@@ -498,6 +499,12 @@ impl WriteManager {
             approval_deadline: Instant::now() + approval_countdown,
             projected_revision: 0,
         };
+        // Trim the oldest terminal records before the new one lands. The
+        // in-memory map and the durable journal share one budget, so trimming
+        // here is what makes the journal unable to fill up permanently. Active
+        // requests are never evicted: their idempotency keys must stay
+        // resolvable until they reach a terminal state.
+        self.inner.trim_records(&mut records).await;
         if journal.insert(&record).await.is_err() {
             self.inner.journal_healthy.store(false, Ordering::Release);
             return Err(error("journal_error"));
@@ -825,8 +832,10 @@ impl WriteManager {
     }
 
     pub async fn invalidate_connection(&self, connection_id: &str) -> Result<(), WriteError> {
-        self.invalidate("connection", |record| record.status.connection_id == connection_id)
-            .await
+        self.invalidate("connection", |record| {
+            record.status.connection_id == connection_id
+        })
+        .await
     }
 
     async fn invalidate(
@@ -1418,6 +1427,83 @@ impl WriteManager {
 }
 
 impl WriteManagerInner {
+    /// Drop the oldest terminal records until the journal is below its entry
+    /// budget. The caller holds the records lock; this only issues deletes for
+    /// rows that are already finished, so a request that is still pending or
+    /// executing keeps its idempotency record.
+    async fn trim_records(&self, records: &mut BTreeMap<String, WriteRecord>) {
+        // Entries are the primary budget. The byte cap is only a backstop for a
+        // journal whose rows are unusually large; checking it means serializing
+        // every record, so it is evaluated only once the journal is well past
+        // its entry budget in memory.
+        let over_entries = records.len() >= MAX_JOURNAL_ENTRIES;
+        let over_bytes = records.len() >= MAX_JOURNAL_ENTRIES / 2 && {
+            let status_bytes: usize = records
+                .values()
+                .map(|record| {
+                    serde_json::to_string(&record.status)
+                        .map(|json| json.len())
+                        .unwrap_or(0)
+                })
+                .sum();
+            status_bytes as i64 >= MAX_JOURNAL_BYTES / 2
+        };
+        if !over_entries && !over_bytes {
+            return;
+        }
+        let excess = if over_entries {
+            records.len() - MAX_JOURNAL_ENTRIES + 1
+        } else {
+            // Evict a tenth of the journal at a time instead of one row per
+            // submission once the byte budget is pressed.
+            (records.len() / 10).max(1)
+        };
+        // `BTreeMap` iterates by request id, which says nothing about age, so
+        // the oldest terminal records are picked explicitly by creation time.
+        let mut candidates = records
+            .iter()
+            .filter(|(_, record)| record.status.status.is_terminal() && !record.task_running)
+            .map(|(id, record)| (record.status.created_at, id.clone()))
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(created_at, _)| *created_at);
+        candidates.truncate(excess);
+        if candidates.len() < excess {
+            crate::debug_log::warn(
+                "write",
+                format_args!(
+                    "write journal cannot trim to budget (need={}, terminal_candidates={})",
+                    excess,
+                    candidates.len()
+                ),
+            );
+        }
+        let Some(journal) = &self.journal else {
+            return;
+        };
+        let mut removed = Vec::new();
+        for (_, id) in candidates {
+            if journal.delete(&id).await.is_err() {
+                // Keep the record when its delete failed, so the next
+                // submission retries the trim instead of silently leaking.
+                break;
+            }
+            removed.push(id);
+        }
+        for id in &removed {
+            records.remove(id);
+        }
+        if !removed.is_empty() {
+            crate::debug_log::info(
+                "write",
+                format_args!(
+                    "write journal trimmed (evicted={}, remaining={})",
+                    removed.len(),
+                    records.len()
+                ),
+            );
+        }
+    }
+
     async fn persist(&self, record: &mut WriteRecord, next: WriteStatus) -> bool {
         // Publish the conservative in-memory transition before awaiting disk.
         // If a status/expiry caller disconnects during that await, it must not
@@ -1431,7 +1517,12 @@ impl WriteManagerInner {
             Some(journal) => journal.update(&record.status).await.is_ok(),
             None => false,
         };
-        if !success {
+        if success {
+            // A later write proves the journal is usable again. Keeping this a
+            // one-way latch meant a single slow fsync disabled writes until
+            // the app restarted.
+            self.journal_healthy.store(true, Ordering::Release);
+        } else {
             self.journal_healthy.store(false, Ordering::Release);
             record.status.error_code = Some("journal_error".to_string());
             record.status.error_message = Some(error_message("journal_error").to_string());
@@ -1554,10 +1645,9 @@ impl WriteJournal {
         let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM write_operations")
             .fetch_one(&mut *tx)
             .await?;
-        anyhow::ensure!(
-            existing >= 0 && existing <= MAX_JOURNAL_ENTRIES as i64,
-            "write journal entry limit exceeded"
-        );
+        // A journal that grew past the entry budget (for example after a long
+        // run on an older build that never evicted) is trimmed below instead of
+        // refusing to open, which used to disable restricted writes for good.
         if let Some(version) = version {
             anyhow::ensure!(version == b"1", "unsupported write journal version");
         } else {
@@ -1588,26 +1678,15 @@ impl WriteJournal {
                 key
             }
         };
-        let rows = sqlx::query_as::<_, (String, String, String, String)>("SELECT request_id,identity_digest,request_fingerprint,status_json FROM write_operations ORDER BY rowid DESC").fetch_all(&mut *tx).await?;
+        let rows = sqlx::query_as::<_, (String, String, String, String)>("SELECT request_id,identity_digest,request_fingerprint,status_json FROM write_operations").fetch_all(&mut *tx).await?;
         let mut records = BTreeMap::new();
         let mut recovered_active = 0usize;
-        let mut evicted = 0usize;
         for (id, identity, fingerprint, json) in rows {
             let mut status: WriteStatus = serde_json::from_str(&json)?;
             anyhow::ensure!(
                 status.request_id == id && is_digest(&identity) && is_digest(&fingerprint),
                 "invalid write journal record"
             );
-            // Evict the oldest records once the journal is over its entry
-            // budget. A full journal used to reject every later write for good.
-            if records.len() >= MAX_JOURNAL_ENTRIES {
-                sqlx::query("DELETE FROM write_operations WHERE request_id=?")
-                    .bind(&id)
-                    .execute(&mut *tx)
-                    .await?;
-                evicted += 1;
-                continue;
-            }
             if !status.status.is_terminal() {
                 let (state, failure) = match status.status {
                     WriteOperationStatus::Pending => (
@@ -1651,6 +1730,26 @@ impl WriteJournal {
                 },
             );
         }
+        // Trim only after every record has been recovered, so an interrupted
+        // execution is marked `unknown` before its row can be evicted. Records
+        // are now all terminal, and the oldest ones go first.
+        let mut evicted = 0usize;
+        if records.len() > MAX_JOURNAL_ENTRIES {
+            let excess = records.len() - MAX_JOURNAL_ENTRIES;
+            let mut oldest = records
+                .iter()
+                .map(|(id, record)| (record.status.created_at, id.clone()))
+                .collect::<Vec<_>>();
+            oldest.sort_by_key(|(created_at, _)| *created_at);
+            for (_, id) in oldest.into_iter().take(excess) {
+                sqlx::query("DELETE FROM write_operations WHERE request_id=?")
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await?;
+                records.remove(&id);
+                evicted += 1;
+            }
+        }
         tx.commit().await?;
         crate::debug_log::info(
             "write",
@@ -1673,6 +1772,20 @@ impl WriteJournal {
         timeout(JOURNAL_TIMEOUT, sqlx::query("INSERT INTO write_operations (request_id,identity_digest,request_fingerprint,status_json) VALUES (?,?,?,?)")
             .bind(&record.status.request_id).bind(&record.identity).bind(&record.fingerprint).bind(json)
             .execute(&self.pool)).await??;
+        Ok(())
+    }
+
+    /// Drop one record from the durable journal. Only terminal records are ever
+    /// passed here; an active request is never evicted because the journal row
+    /// is what makes its idempotency key and status recoverable.
+    async fn delete(&self, request_id: &str) -> anyhow::Result<()> {
+        timeout(
+            JOURNAL_TIMEOUT,
+            sqlx::query("DELETE FROM write_operations WHERE request_id=?")
+                .bind(request_id)
+                .execute(&self.pool),
+        )
+        .await??;
         Ok(())
     }
 
@@ -1874,36 +1987,58 @@ fn sanitize_write_error(failure: WriteError) -> WriteError {
     // leak, so stable codes are mapped to stable categories and the explanation is
     // preserved: a caller that is told why a table is not writable can correct the
     // request instead of guessing.
-    let code = match failure.code.as_ref() {
-        "write_cancelled" | "cancelled" => "write_cancelled",
-        "prepare_timeout" => "prepare_timeout",
-        "execution_timeout" | "timeout" => "execution_timeout",
-        "commit_timeout" => "commit_timeout",
-        "rollback_unknown" | "rollback_failed" => "rollback_unknown",
-        "stale_preview" | "row_changed" | "concurrent_change" => "stale_preview",
-        "reason_required" => "reason_required",
-        "invalid_write_request"
-        | "invalid_request"
-        | "invalid_identifier"
-        | "invalid_column"
-        | "invalid_value"
-        | "invalid_number"
-        | "invalid_primary_key"
-        | "primary_key_immutable"
-        | "missing_required_column"
-        | "explicit_values_required"
-        | "request_limit"
-        | "row_exists" => "invalid_write_request",
-        "unsupported_database"
-        | "unsupported_driver"
-        | "unsupported_capability"
-        | "unsupported_column_type"
-        | "connection_unavailable"
-        | "connection_options" => "unsupported_database",
-        "row_count_mismatch" | "row_count" => "row_count_mismatch",
-        "outcome_unknown" => "outcome_unknown",
-        "database_error" => "write_failed",
-        _ => "write_failed",
+    //
+    // Capability rejections keep their own stable code. Folding them all into
+    // `unsupported_database` left the caller unable to tell "this table has no
+    // primary key" from "this account may not write", so it could only guess.
+    const CAPABILITY_CODES: [&str; 12] = [
+        "no_primary_key",
+        "primary_key_nullable",
+        "no_writable_column",
+        "unsupported_table_shape",
+        "unsupported_column_type",
+        "schema_not_writable",
+        "not_a_base_table",
+        "unsupported_engine",
+        "temporary_table",
+        "row_level_security",
+        "rewrite_rule",
+        "target_not_found",
+    ];
+    let code = if CAPABILITY_CODES.contains(&failure.code.as_str()) {
+        failure.code.as_str()
+    } else {
+        match failure.code.as_ref() {
+            "write_cancelled" | "cancelled" => "write_cancelled",
+            "prepare_timeout" => "prepare_timeout",
+            "execution_timeout" | "timeout" => "execution_timeout",
+            "commit_timeout" => "commit_timeout",
+            "rollback_unknown" | "rollback_failed" => "rollback_unknown",
+            "stale_preview" | "row_changed" | "concurrent_change" => "stale_preview",
+            "reason_required" => "reason_required",
+            "invalid_write_request"
+            | "invalid_request"
+            | "invalid_identifier"
+            | "invalid_column"
+            | "invalid_value"
+            | "invalid_number"
+            | "invalid_primary_key"
+            | "primary_key_immutable"
+            | "missing_required_column"
+            | "explicit_values_required"
+            | "request_limit"
+            | "row_exists" => "invalid_write_request",
+            "unsupported_database"
+            | "unsupported_driver"
+            | "unsupported_capability"
+            | "unsupported_column_type"
+            | "connection_unavailable"
+            | "connection_options" => "unsupported_database",
+            "row_count_mismatch" | "row_count" => "row_count_mismatch",
+            "outcome_unknown" => "outcome_unknown",
+            "database_error" => "write_failed",
+            _ => "write_failed",
+        }
     };
     let mut sanitized = error(code);
     // Preserve the explanation only for codes this crate owns; anything else
@@ -1956,7 +2091,6 @@ fn error_message(code: &str) -> &'static str {
             "This idempotency key is already bound to a different execution intent."
         }
         "pending_limit" => "The pending write request limit has been reached.",
-        "journal_full" => "The write journal is full; existing idempotency records were retained.",
         "journal_error" => {
             "The write journal could not be persisted. Do not retry with a new idempotency key."
         }

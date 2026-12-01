@@ -86,6 +86,7 @@ const zhCN = {
   reasonRowLevelSecurity: "该表启用了行级安全策略，无法预测影响的行。",
   reasonTemporaryTable: "临时表只属于单个会话，无法持久写入。",
   reasonRewriteRule: "该表存在改写规则，写入可能被静默重定向。",
+  reasonSchemaNotWritable: "SQLite 只允许写入当前数据库文件的 main schema。",
   reasonGeneric: "无法读取此表的元数据。",
 
   // Approval window.
@@ -232,6 +233,7 @@ const en: WriteMessages = {
   reasonRowLevelSecurity: "Row-level security is enabled, so affected rows cannot be predicted.",
   reasonTemporaryTable: "Temporary tables belong to one session and cannot be written durably.",
   reasonRewriteRule: "A rewrite rule could silently redirect this write.",
+  reasonSchemaNotWritable: "SQLite writes are limited to the main schema of the current database file.",
   reasonGeneric: "Table metadata could not be read.",
 
   insertTitle: "Allow this insert?",
@@ -351,6 +353,7 @@ export function writeReasonText(locale: Locale, target: { reason_code?: string |
     case "row_level_security": return copy.reasonRowLevelSecurity;
     case "temporary_table": return copy.reasonTemporaryTable;
     case "rewrite_rule": return copy.reasonRewriteRule;
+    case "schema_not_writable": return copy.reasonSchemaNotWritable;
     default: return target.reason_code ? copy.reasonGeneric : "";
   }
 }

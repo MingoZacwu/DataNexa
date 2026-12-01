@@ -464,8 +464,11 @@ impl AccessControlStore {
                     "an access token changed; reload the write configuration"
                 ));
             }
-            for (operation, allowed) in [("insert", *insert), ("update", *update), ("delete", *delete)]
-            {
+            for (operation, allowed) in [
+                ("insert", *insert),
+                ("update", *update),
+                ("delete", *delete),
+            ] {
                 if allowed {
                     sqlx::query("INSERT INTO token_write_grants (token_id,connection_id,operation) VALUES (?,?,?)")
                         .bind(token_id).bind(connection_id).bind(operation).execute(&mut *transaction).await?;

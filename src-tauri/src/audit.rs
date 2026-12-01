@@ -654,6 +654,7 @@ impl AuditLogger {
         &self,
         actor: AuditActor,
         connection_id: Option<String>,
+        connection_name: Option<String>,
         operation: Option<String>,
         schema: Option<String>,
         table: Option<String>,
@@ -684,10 +685,11 @@ impl AuditLogger {
                 ..WriteAuditMetadata::default()
             };
             let mut tx = self.pool.begin().await?;
-            sqlx::query("INSERT INTO audit_events (event_id,timestamp_ms,connection_id,tool,status,reason,sql,token_id,access_source,write_metadata) VALUES (?,?,?,'datanexa_submit_write','denied',?,NULL,?,?,?)")
+            sqlx::query("INSERT INTO audit_events (event_id,timestamp_ms,connection_id,connection_name,tool,status,reason,sql,token_id,access_source,write_metadata) VALUES (?,?,?,?,'datanexa_submit_write','denied',?,NULL,?,?,?)")
                 .bind(format!("write-attempt:{}", Uuid::new_v4()))
                 .bind(now.timestamp_millis())
                 .bind(connection_id)
+                .bind(connection_name)
                 .bind(sanitize_reason(message))
                 .bind(actor.token_id)
                 .bind(actor.source)

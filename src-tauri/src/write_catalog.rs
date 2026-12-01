@@ -300,10 +300,7 @@ async fn table_names(
 ) -> Result<Vec<String>, WriteError> {
     validate_lookup(schema)?;
     if search.chars().count() > 128 || search.contains('\0') {
-        return Err(failure(
-            "invalid_request",
-            "The search term is invalid.",
-        ));
+        return Err(failure("invalid_request", "The search term is invalid."));
     }
     let managed = pool(db, config, vault).await?;
     let limit_items = (MAX_LISTED_TABLES + 1) as i64;
@@ -441,6 +438,38 @@ pub async fn resolve_allowed(
                 "The target identifier is invalid. Discover allowed write targets first.",
             ));
         }
+        // Fast path first: a saved `target_id` is a pure hash of the connection
+        // and the names stored beside it, so a matching entry needs exactly one
+        // server round trip. The old loop resolved every whitelist entry, up to
+        // 64 metadata queries per authorize, and authorize runs three times per
+        // write. Entries saved before `target_id` existed still fall through to
+        // the full scan, which resolves them against the server.
+        let saved = config
+            .write_tables
+            .iter()
+            .find(|entry| match &entry.target_id {
+                Some(saved) => saved == id,
+                None => {
+                    !schema.is_empty()
+                        && !table.is_empty()
+                        && target_id(config, &entry.schema, &entry.table) == id
+                }
+            });
+        if let Some(entry) = saved {
+            // A failed resolve falls through to the full scan below instead of
+            // failing outright: the entry may be stale while another entry
+            // still matches the requested identifier.
+            if let Ok((resolved_schema, resolved_table)) =
+                resolve_target(db, config, vault, &entry.schema, &entry.table).await
+            {
+                if target_id(config, &resolved_schema, &resolved_table) == id
+                    && (schema.is_empty() || schema == resolved_schema)
+                    && (table.is_empty() || table == resolved_table)
+                {
+                    return Ok((resolved_schema, resolved_table));
+                }
+            }
+        }
         for entry in &config.write_tables {
             if entry.target_id.as_ref().is_some_and(|saved| saved != id) {
                 continue;
@@ -469,7 +498,8 @@ pub async fn resolve_allowed(
             "The target identifier is not selected for this connection. Refresh allowed write targets.",
         ));
     }
-    let (requested_schema, requested_table) = resolve_target(db, config, vault, schema, table).await?;
+    let (requested_schema, requested_table) =
+        resolve_target(db, config, vault, schema, table).await?;
     let identity = target_id(config, &requested_schema, &requested_table);
     let folded = matches!(config.kind, DbKind::Mysql | DbKind::Sqlite);
     for entry in &config.write_tables {

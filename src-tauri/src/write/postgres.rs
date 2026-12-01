@@ -297,7 +297,10 @@ pub(super) async fn capabilities(
     for table in tables {
         catalog_query = catalog_query.bind(table);
     }
-    let catalog = catalog_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let catalog = catalog_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut oids: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     let mut catalog_reason: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
@@ -337,7 +340,8 @@ pub(super) async fn capabilities(
                 name,
                 (
                     "temporary_table".to_string(),
-                    "Temporary tables belong to one session and cannot be written durably.".to_string(),
+                    "Temporary tables belong to one session and cannot be written durably."
+                        .to_string(),
                 ),
             );
             continue;
@@ -373,7 +377,10 @@ pub(super) async fn capabilities(
     for oid in &oid_list {
         rules_query = rules_query.bind(oid);
     }
-    let rules = rules_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let rules = rules_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut rewrite_rule: std::collections::HashSet<i64> = std::collections::HashSet::new();
     for row in &rules {
         rewrite_rule.insert(row.try_get("oid").map_err(database_error)?);
@@ -388,7 +395,10 @@ pub(super) async fn capabilities(
     for oid in &oid_list {
         key_query = key_query.bind(oid);
     }
-    let indexes = key_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let indexes = key_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut primary: std::collections::HashMap<i64, Vec<i32>> = std::collections::HashMap::new();
     for row in &indexes {
         let oid: i64 = row.try_get("oid").map_err(database_error)?;
@@ -413,7 +423,10 @@ pub(super) async fn capabilities(
     for oid in &oid_list {
         columns_query = columns_query.bind(oid);
     }
-    let raw_columns = columns_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let raw_columns = columns_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut columns: std::collections::HashMap<i64, Vec<Column>> = std::collections::HashMap::new();
     // Track which relations exceeded the column bound: a truncated column list
     // would otherwise look like a valid narrow table.
@@ -439,7 +452,10 @@ pub(super) async fn capabilities(
     for oid in &oid_list {
         trigger_query = trigger_query.bind(oid);
     }
-    let triggered = trigger_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let triggered = trigger_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut has_trigger: std::collections::HashSet<i64> = std::collections::HashSet::new();
     for row in &triggered {
         has_trigger.insert(row.try_get("oid").map_err(database_error)?);
@@ -455,7 +471,10 @@ pub(super) async fn capabilities(
     for oid in &oid_list {
         constraint_query = constraint_query.bind(oid);
     }
-    let constraints = constraint_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let constraints = constraint_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut present: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
     for row in &constraints {
         let oid: i64 = row.try_get("oid").map_err(database_error)?;
@@ -513,12 +532,8 @@ pub(super) async fn capabilities(
 
 /// Integers travel as decimal strings; PostgreSQL binds them as 64-bit values.
 fn signed(text: &str) -> Result<i64> {
-    i64::try_from(integer(text)?).map_err(|_| {
-        WriteError::new(
-            "invalid_number",
-            "The integer value does not fit 64 bits.",
-        )
-    })
+    i64::try_from(integer(text)?)
+        .map_err(|_| WriteError::new("invalid_number", "The integer value does not fit 64 bits."))
 }
 
 fn bind<'q>(

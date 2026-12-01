@@ -889,7 +889,9 @@ fn write_error_result(code: &str, message: &str, outcome_unknown: bool) -> Value
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let text = if next_message.is_empty() {
+    // The action text sometimes restates the error sentence. Appending it then
+    // reads as a stutter, so it is only added when it carries new guidance.
+    let text = if next_message.is_empty() || message.contains(next_message) {
         message.to_string()
     } else {
         format!("{message} {next_message}")
@@ -926,14 +928,52 @@ fn write_error_next_action(code: &str) -> Value {
             "retry_later",
             "Retry after the current operation or configuration change finishes.",
         ),
+        "configuration_changed" => (
+            "start_new_request",
+            "The connection configuration changed after this request was prepared. Submit a fresh request; this one can no longer execute.",
+        ),
+        "request_too_large" => ("fix_request", "Shrink the request before submitting again."),
+        "write_denied" | "write_disabled" | "write_unavailable" => (
+            "stop",
+            "Ask the user to enable restricted writes for this connection and token.",
+        ),
         "journal_error" => (
             "stop",
             "Check the write journal; do not retry with a new idempotency key.",
         ),
         "reason_required" => ("fix_request", "Provide a non-empty reason."),
-        "invalid_request" | "invalid_write_request" => {
-            ("fix_request", "Fix the request fields and try again.")
-        }
+        // Submission-time structural errors reach MCP before any sanitizer runs,
+        // so their own codes must map here as well. They are all fixable input
+        // problems, not faults to inspect.
+        "invalid_request"
+        | "invalid_write_request"
+        | "invalid_primary_key"
+        | "primary_key_immutable"
+        | "invalid_column"
+        | "invalid_value"
+        | "invalid_identifier"
+        | "invalid_number"
+        | "missing_required_column"
+        | "request_limit"
+        | "row_exists" => ("fix_request", "Fix the request fields and try again."),
+        // A capability rejection is a property of the chosen table, not a
+        // transient fault. Telling the caller to pick a different target is
+        // what lets it recover without a human reading the server.
+        "no_primary_key"
+        | "primary_key_nullable"
+        | "no_writable_column"
+        | "unsupported_table_shape"
+        | "unsupported_column_type"
+        | "schema_not_writable"
+        | "not_a_base_table"
+        | "unsupported_engine"
+        | "temporary_table"
+        | "row_level_security"
+        | "rewrite_rule"
+        | "target_not_found" => (
+            "choose_another_target",
+            "This table cannot be written by DataNexa. Choose another authorized target, or ask the user to select a different table.",
+        ),
         "unauthorized" | "permission_denied" | "tool_disabled" => (
             "stop",
             "Ask the user to fix access before retrying.",
@@ -1108,17 +1148,19 @@ async fn handle_write_tool_call(
                 };
                 let config = state.app.config.read().await.clone();
                 let requested_connection = field("connection_id");
-                let connection_id = config
+                let matched = config
                     .connections
                     .iter()
-                    .find(|connection| Some(&connection.id) == requested_connection.as_ref())
-                    .map(|connection| connection.id.clone());
+                    .find(|connection| Some(&connection.id) == requested_connection.as_ref());
+                let connection_id = matched.map(|connection| connection.id.clone());
+                let connection_name = matched.map(|connection| connection.name.clone());
                 if state
                     .app
                     .audit
                     .record_write_rejection(
                         actor,
                         connection_id,
+                        connection_name,
                         field("operation"),
                         field("schema"),
                         field("table"),
@@ -1148,7 +1190,9 @@ async fn process_write_tool_call(
     let Some(token_id) = actor.token_id.clone().filter(|_| actor.source == "token") else {
         crate::debug_log::warn(
             "write_tool",
-            format_args!("write tool call rejected (tool={name}, code=unauthorized, reason=no access token)"),
+            format_args!(
+                "write tool call rejected (tool={name}, code=unauthorized, reason=no access token)"
+            ),
         );
         return Ok(write_error_result(
             "unauthorized",
@@ -1174,7 +1218,9 @@ async fn process_write_tool_call(
     if !tool_enabled(&state.app, name).await {
         crate::debug_log::warn(
             "write_tool",
-            format_args!("write tool call rejected (tool={name}, token_id={token_id}, code=tool_disabled)"),
+            format_args!(
+                "write tool call rejected (tool={name}, token_id={token_id}, code=tool_disabled)"
+            ),
         );
         return Ok(write_error_result(
             "tool_disabled",
@@ -1252,7 +1298,12 @@ async fn process_write_tool_call(
         let submit_token_id = token_id.clone();
         match tauri::async_runtime::spawn(async move {
             app.writes
-                .submit(app.clone(), submit_token_id, request, authentication_fingerprint)
+                .submit(
+                    app.clone(),
+                    submit_token_id,
+                    request,
+                    authentication_fingerprint,
+                )
                 .await
         })
         .await
@@ -1677,22 +1728,28 @@ async fn list_write_targets(
                 "Metadata capacity is busy; retry discovery later.",
             )
         })?;
-    let _guard = state.app.config_transaction.read().await;
-    let config = state.app.config.read().await;
-    let connection = config
-        .connections
-        .iter()
-        .find(|connection| {
-            connection.id == args.connection_id && connection.enabled && connection.write_enabled
-        })
-        .cloned()
-        .ok_or_else(|| {
-            crate::write_catalog::failure(
-                "write_disabled",
-                "Writes are not enabled for this connection.",
-            )
-        })?;
-    drop(config);
+    // The guard covers only the connection snapshot. Every catalogue read below
+    // runs against the database, and holding the configuration barrier across
+    // them would block any settings change for as long as the server takes.
+    let connection = {
+        let _guard = state.app.config_transaction.read().await;
+        let config = state.app.config.read().await;
+        config
+            .connections
+            .iter()
+            .find(|connection| {
+                connection.id == args.connection_id
+                    && connection.enabled
+                    && connection.write_enabled
+            })
+            .cloned()
+            .ok_or_else(|| {
+                crate::write_catalog::failure(
+                    "write_disabled",
+                    "Writes are not enabled for this connection.",
+                )
+            })?
+    };
     let mut operations = Vec::new();
     for operation in ["insert", "update", "delete"] {
         if state

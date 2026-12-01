@@ -222,7 +222,10 @@ pub async fn preview_write_approval(app: AppHandle) -> Result<(), String> {
     // Preview data and simulated decisions remain entirely in the local UI.
     build_window(&app, PREVIEW_WINDOW_LABEL)?;
     session.window_open = true;
-    crate::debug_log::info("write_approval", format_args!("approval preview window opened"));
+    crate::debug_log::info(
+        "write_approval",
+        format_args!("approval preview window opened"),
+    );
     Ok(())
 }
 
@@ -426,13 +429,13 @@ async fn close_bound(app: &AppHandle) -> Result<(), String> {
 
 /// Recover a window that was created but never announced readiness. The
 /// approval command refuses to reveal such a window, so nothing would appear
-/// while the request keeps the window registered. Cancel the request and
-/// remove the window; a later request opens a fresh one.
+/// while the request keeps the window registered. Only the broken window is
+/// torn down: the request itself stays pending and can be reopened from Write
+/// Center, because a slow WebView must not silently discard a user's write.
 ///
 /// The readiness check and the teardown share the session lock, so a window
 /// that becomes ready late is never closed.
 async fn close_unready_bound(app: &AppHandle) -> Result<(), String> {
-    let state = app.state::<Arc<AppState>>().inner().clone();
     let controller = app.state::<ApprovalWindowState>();
     let mut session = controller.session.lock().await;
     if session.closing || session.ready {
@@ -441,49 +444,10 @@ async fn close_unready_bound(app: &AppHandle) -> Result<(), String> {
     crate::debug_log::warn(
         "write_approval",
         format_args!(
-            "Approval window did not become ready within {}s; cancelling the request",
+            "Approval window did not become ready within {}s; closing the window and keeping the request pending",
             READY_TIMEOUT.as_secs()
         ),
     );
-    // The page may never have reached `get_write_approval`, so the session may
-    // have no binding yet; the manager still knows which request created it.
-    let mut request_id = session
-        .bound
-        .as_ref()
-        .map(|bound| bound.request.request_id.clone());
-    if request_id.is_none() {
-        request_id = state
-            .writes
-            .current_approval()
-            .await
-            .map_err(|error| error.message)?
-            .map(|approval| approval.request.request_id);
-    }
-    let cancellation = async {
-        let Some(request_id) = request_id else {
-            return Ok(());
-        };
-        let status = state.writes.approval_status(&request_id).await?;
-        if pending(&status) {
-            state
-                .writes
-                .decide(
-                    state.clone(),
-                    request_id,
-                    status.revision,
-                    WriteDecision::Cancel,
-                )
-                .await?;
-        }
-        Ok::<(), crate::write::WriteError>(())
-    }
-    .await;
-    if cancellation.is_err() {
-        crate::debug_log::warn(
-            "write_approval",
-            format_args!("Unable to cancel the request of an unready approval window"),
-        );
-    }
     session.bound = None;
     session.ready = false;
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
@@ -615,7 +579,10 @@ mod tests {
         // Windows normalizes the same root to `http://tauri.localhost/`.
         assert!(trusted_window_url(&url("tauri://localhost"), None));
         assert!(trusted_window_url(&url("tauri://localhost/"), None));
-        assert!(trusted_window_url(&url("tauri://localhost/index.html"), None));
+        assert!(trusted_window_url(
+            &url("tauri://localhost/index.html"),
+            None
+        ));
         assert!(trusted_window_url(&url("http://tauri.localhost/"), None));
         assert!(trusted_window_url(
             &url("https://tauri.localhost/index.html"),
@@ -646,4 +613,3 @@ mod tests {
         ));
     }
 }
-

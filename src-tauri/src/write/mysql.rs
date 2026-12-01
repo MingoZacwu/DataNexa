@@ -293,7 +293,10 @@ pub(super) async fn capabilities(
     for table in tables {
         catalog = catalog.bind(table);
     }
-    let catalog = catalog.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let catalog = catalog
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut table_type = std::collections::HashMap::new();
     let mut engine = std::collections::HashMap::new();
     for row in &catalog {
@@ -318,7 +321,10 @@ pub(super) async fn capabilities(
     for table in tables {
         key_query = key_query.bind(table);
     }
-    let keyed = key_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let keyed = key_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut has_primary_key = std::collections::HashSet::new();
     for row in &keyed {
         has_primary_key.insert(metadata_text(row, "TABLE_NAME").map_err(database_error)?);
@@ -339,8 +345,12 @@ pub(super) async fn capabilities(
     for table in tables {
         columns_query = columns_query.bind(table);
     }
-    let raw_columns = columns_query.fetch_all(&mut *connection).await.map_err(database_error)?;
-    let mut columns: std::collections::HashMap<String, Vec<Column>> = std::collections::HashMap::new();
+    let raw_columns = columns_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
+    let mut columns: std::collections::HashMap<String, Vec<Column>> =
+        std::collections::HashMap::new();
     // Track which tables exceeded the column bound: a truncated column list
     // would otherwise look like a valid narrow table.
     let mut over_wide: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -363,7 +373,10 @@ pub(super) async fn capabilities(
     for table in tables {
         trigger_query = trigger_query.bind(table);
     }
-    let triggered = trigger_query.fetch_all(&mut *connection).await.map_err(database_error)?;
+    let triggered = trigger_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
     let mut has_trigger = std::collections::HashSet::new();
     for row in &triggered {
         has_trigger.insert(metadata_text(row, "EVENT_OBJECT_TABLE").map_err(database_error)?);
@@ -379,13 +392,18 @@ pub(super) async fn capabilities(
     for table in tables {
         constraint_query = constraint_query.bind(table);
     }
-    let constraints = constraint_query.fetch_all(&mut *connection).await.map_err(database_error)?;
-    let mut constraint_types: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let constraints = constraint_query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?;
+    let mut constraint_types: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     for row in &constraints {
         let name = metadata_text(row, "TABLE_NAME").map_err(database_error)?;
-        constraint_types.entry(name).or_default().push(
-            metadata_text(row, "CONSTRAINT_TYPE").map_err(database_error)?,
-        );
+        constraint_types
+            .entry(name)
+            .or_default()
+            .push(metadata_text(row, "CONSTRAINT_TYPE").map_err(database_error)?);
     }
 
     Ok(tables
@@ -447,8 +465,7 @@ pub(super) async fn capabilities(
 }
 
 fn number(row: &MySqlRow, name: &str) -> Result<Option<i64>> {
-    row.try_get::<Option<i64>, _>(name)
-        .map_err(database_error)
+    row.try_get::<Option<i64>, _>(name).map_err(database_error)
 }
 
 /// Integers travel as decimal strings. A `BIGINT UNSIGNED` column holds values

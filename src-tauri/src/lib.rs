@@ -30,9 +30,9 @@ use std::time::Duration;
 
 use commands::{
     check_app_update, check_jdbc_runtime_update, check_jdbc_runtime_update_if_due,
-    check_updates_if_due, clear_audit_events, clear_jdbc_cache,
-    clear_legacy_audit_log, create_access_token, delete_access_token, delete_connection,
-    delete_jdbc_driver, diagnose_connection, disable_all_connections, exit_app, export_connections,
+    check_updates_if_due, clear_audit_events, clear_jdbc_cache, clear_legacy_audit_log,
+    create_access_token, delete_access_token, delete_connection, delete_jdbc_driver,
+    diagnose_connection, disable_all_connections, exit_app, export_connections,
     get_access_token_secret, get_app_snapshot, get_boot_status, get_jdbc_status,
     get_jdbc_storage_status, get_write_schemas, get_write_tables, hide_main_window,
     import_connections, import_jdbc_driver, inspect_connection_file, install_app_update,
@@ -40,13 +40,13 @@ use commands::{
     open_config_directory, open_data_directory, open_debug_log_directory,
     open_github_acceleration_provider, open_project_changelog, open_project_help,
     open_project_homepage, open_project_issues, open_project_releases, open_project_site,
-    policy_check, remove_jdbc_runtime, rename_access_token, reset_corrupt_config,
-    restart_app, retry_audit_migration, rotate_access_token,
-    save_server_config, save_settings_config, save_write_configuration, set_access_token_enabled,
-    set_connection_enabled, set_mcp_tool_enabled, set_token_connection_allowed,
-    set_token_tool_allowed, set_token_write_allowed, set_window_material_theme, start_mcp_server,
-    start_window_drag, stop_jdbc_driver_runtime, stop_mcp_server, test_connection,
-    test_connection_input, upsert_connection,
+    policy_check, remove_jdbc_runtime, rename_access_token, reset_corrupt_config, restart_app,
+    retry_audit_migration, rotate_access_token, save_server_config, save_settings_config,
+    save_write_configuration, set_access_token_enabled, set_connection_enabled,
+    set_mcp_tool_enabled, set_token_connection_allowed, set_token_tool_allowed,
+    set_token_write_allowed, set_window_material_theme, start_mcp_server, start_window_drag,
+    stop_jdbc_driver_runtime, stop_mcp_server, test_connection, test_connection_input,
+    upsert_connection,
 };
 use i18n::{backend_text, BackendText};
 use state::AppState;

@@ -546,10 +546,15 @@ pub async fn get_write_schemas(
     state: State<'_, Arc<AppState>>,
     connection_id: String,
 ) -> Result<Vec<crate::write_catalog::WriteSchema>, String> {
-    let _guard = state.config_transaction.read().await;
-    let connection = find_connection(state.inner(), &connection_id)
-        .await
-        .map_err(to_client_error)?;
+    // The guard only covers reading the connection snapshot. Holding it across
+    // the metadata I/O would block any configuration save for as long as the
+    // database takes to answer.
+    let connection = {
+        let _guard = state.config_transaction.read().await;
+        find_connection(state.inner(), &connection_id)
+            .await
+            .map_err(to_client_error)?
+    };
     crate::write_catalog::list_schemas(&state.db, &connection, &state.vault)
         .await
         .map_err(|error| error.message)
@@ -562,10 +567,12 @@ pub async fn get_write_tables(
     schema: String,
     search: Option<String>,
 ) -> Result<Vec<crate::write_catalog::WriteTarget>, String> {
-    let _guard = state.config_transaction.read().await;
-    let connection = find_connection(state.inner(), &connection_id)
-        .await
-        .map_err(to_client_error)?;
+    let connection = {
+        let _guard = state.config_transaction.read().await;
+        find_connection(state.inner(), &connection_id)
+            .await
+            .map_err(to_client_error)?
+    };
     crate::write_catalog::list_tables(
         &state.db,
         &connection,
@@ -626,9 +633,9 @@ pub async fn save_write_configuration(
             .await
             .map_err(|error| error.message)?;
         if !capability.insert && !capability.update && !capability.delete {
-            return Err(capability.reason.unwrap_or_else(|| {
-                "The selected table cannot be written.".to_string()
-            }));
+            return Err(capability
+                .reason
+                .unwrap_or_else(|| "The selected table cannot be written.".to_string()));
         }
         if !resolved
             .iter()

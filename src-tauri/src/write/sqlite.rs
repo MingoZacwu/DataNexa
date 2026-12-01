@@ -113,20 +113,13 @@ pub(super) async fn metadata(
             "The requested name is not exactly one table in the main SQLite schema.",
         ));
     };
-    if table
-        .try_get::<String, _>("type")
-        .map_err(database_error)?
-        != "table"
-    {
+    if table.try_get::<String, _>("type").map_err(database_error)? != "table" {
         return Err(unsupported_reason(
             "not_a_base_table",
             "Only an ordinary SQLite table can be written; views, virtual tables, and shadow tables are not writable.",
         ));
     }
-    let without_rowid = table
-        .try_get::<i64, _>("wr")
-        .map_err(database_error)?
-        != 0;
+    let without_rowid = table.try_get::<i64, _>("wr").map_err(database_error)? != 0;
     let raw_columns = sqlx::query(
         "SELECT name, type, \"notnull\", dflt_value, pk, hidden \
          FROM pragma_table_xinfo(?, 'main') ORDER BY cid LIMIT 257",
@@ -201,11 +194,7 @@ fn column_of(raw: &sqlx::sqlite::SqliteRow) -> Result<Column> {
         kind,
         // A primary key cannot be null in a WITHOUT ROWID table and is supplied
         // explicitly everywhere else, so it is never nullable.
-        nullable: raw
-            .try_get::<i64, _>("notnull")
-            .map_err(database_error)?
-            == 0
-            && !primary_key,
+        nullable: raw.try_get::<i64, _>("notnull").map_err(database_error)? == 0 && !primary_key,
         primary_key,
         generated: matches!(hidden, 2 | 3),
         auto_increment: false,
@@ -259,13 +248,13 @@ pub(super) async fn capabilities(
             "SQLite writes are limited to the main schema of the current database file.",
         ));
     }
-    let listed = sqlx::query(
-        "SELECT name, type, \"wr\" FROM pragma_table_list WHERE schema = 'main'",
-    )
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(database_error)?;
-    let mut kinds: std::collections::HashMap<String, (String, i64)> = std::collections::HashMap::new();
+    let listed =
+        sqlx::query("SELECT name, type, \"wr\" FROM pragma_table_list WHERE schema = 'main'")
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(database_error)?;
+    let mut kinds: std::collections::HashMap<String, (String, i64)> =
+        std::collections::HashMap::new();
     for row in &listed {
         let name: String = row.try_get("name").map_err(database_error)?;
         kinds.insert(
@@ -276,12 +265,11 @@ pub(super) async fn capabilities(
             ),
         );
     }
-    let triggers = sqlx::query(
-        "SELECT DISTINCT tbl_name FROM main.sqlite_schema WHERE type = 'trigger'",
-    )
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(database_error)?;
+    let triggers =
+        sqlx::query("SELECT DISTINCT tbl_name FROM main.sqlite_schema WHERE type = 'trigger'")
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(database_error)?;
     let mut has_trigger: std::collections::HashSet<String> = std::collections::HashSet::new();
     for row in &triggers {
         has_trigger.insert(
@@ -352,12 +340,8 @@ pub(super) async fn capabilities(
 
 /// Integers travel as decimal strings; SQLite binds them as 64-bit values.
 fn signed(text: &str) -> Result<i64> {
-    i64::try_from(integer(text)?).map_err(|_| {
-        WriteError::new(
-            "invalid_number",
-            "The integer value does not fit 64 bits.",
-        )
-    })
+    i64::try_from(integer(text)?)
+        .map_err(|_| WriteError::new("invalid_number", "The integer value does not fit 64 bits."))
 }
 
 fn bind<'q>(

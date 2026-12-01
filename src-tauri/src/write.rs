@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::mysql::MySqlConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{
-    ConnectOptions, Connection, Executor, MySqlConnection, PgConnection, SqliteConnection,
-};
+use sqlx::{ConnectOptions, Connection, Executor, MySqlConnection, PgConnection, SqliteConnection};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -351,11 +349,23 @@ impl TextFormat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColumnKind {
     Boolean,
-    Integer { min: i128, max: i128 },
-    Decimal { precision: u32, scale: i32 },
-    SqliteNumericInteger { precision: u32, scale: i32 },
+    Integer {
+        min: i128,
+        max: i128,
+    },
+    Decimal {
+        precision: u32,
+        scale: i32,
+    },
+    SqliteNumericInteger {
+        precision: u32,
+        scale: i32,
+    },
     Float,
-    Text { max_bytes: usize, format: TextFormat },
+    Text {
+        max_bytes: usize,
+        format: TextFormat,
+    },
     Unsupported,
 }
 
@@ -681,7 +691,10 @@ impl Metadata {
                 }
             }
         }
-        Ok(ResolvedWrite { primary_key, values })
+        Ok(ResolvedWrite {
+            primary_key,
+            values,
+        })
     }
 
     fn plan_targeted(
@@ -719,7 +732,10 @@ impl Metadata {
             validate_value(column, value)?;
             values.insert(name.clone(), value.clone());
         }
-        Ok(ResolvedWrite { primary_key, values })
+        Ok(ResolvedWrite {
+            primary_key,
+            values,
+        })
     }
 
     fn plan_delete(&self, request: &WriteRequest) -> Result<ResolvedWrite> {
@@ -768,7 +784,11 @@ impl Metadata {
         Ok(primary_key)
     }
 
-    fn notes(&self, request: &WriteRequest, values: &BTreeMap<String, WriteValue>) -> Vec<WriteNote> {
+    fn notes(
+        &self,
+        request: &WriteRequest,
+        values: &BTreeMap<String, WriteValue>,
+    ) -> Vec<WriteNote> {
         if request.operation != WriteOperation::Insert {
             return Vec::new();
         }
@@ -848,9 +868,7 @@ fn decimal(value: &str) -> Result<(bool, String, String)> {
         return Err(invalid());
     }
     let fraction = fraction.unwrap_or("");
-    let significant = format!("{whole}{fraction}")
-        .trim_start_matches('0')
-        .len();
+    let significant = format!("{whole}{fraction}").trim_start_matches('0').len();
     let trimmed_fraction = fraction.trim_end_matches('0');
     if significant == 0 {
         return Ok((negative, "0".to_string(), String::new()));
@@ -1001,14 +1019,13 @@ fn text_shape_ok(format: TextFormat, value: &str) -> bool {
             }
             match suffix {
                 None => format == TextFormat::Timestamp,
-                Some(suffix) if suffix == "Z" => format == TextFormat::TimestampTz,
+                Some("Z") => format == TextFormat::TimestampTz,
                 Some(suffix) => {
                     format == TextFormat::TimestampTz
                         && matches!(suffix.len(), 3 | 6)
-                        && digits(suffix[1..3].as_bytes())
+                        && digits(&suffix.as_bytes()[1..3])
                         && (suffix.len() == 3
-                            || (suffix.as_bytes()[3] == b':'
-                                && digits(suffix[4..6].as_bytes())))
+                            || (suffix.as_bytes()[3] == b':' && digits(&suffix.as_bytes()[4..6])))
                 }
             }
         }
@@ -1043,9 +1060,7 @@ fn validate_value(column: &Column, value: &WriteValue) -> Result<()> {
         }
         (ColumnKind::Float, WriteValue::Number(value)) => float(value).is_ok(),
         (ColumnKind::Text { max_bytes, format }, WriteValue::Text(value)) => {
-            value.len() <= *max_bytes
-                && !value.contains('\0')
-                && text_shape_ok(*format, value)
+            value.len() <= *max_bytes && !value.contains('\0') && text_shape_ok(*format, value)
         }
         _ => false,
     };
@@ -1090,9 +1105,10 @@ fn validate_identifier(identifier: &str) -> Result<()> {
 }
 
 /// Structural checks that must happen before a request is registered for
-/// approval. They do not depend on the connection configuration, so the
-/// submission path can reject an incomplete request before it creates an
-/// approval record or a new revision.
+/// approval. They do not depend on the connection configuration or on table
+/// metadata, so the submission path can reject an incomplete request before it
+/// creates an approval record or a new revision — and, crucially, before a
+/// doomed request can occupy an approval slot or pop a window at the user.
 pub(crate) fn validate_submission(request: &WriteRequest) -> Result<()> {
     if !valid_idempotency_key(&request.idempotency_key) {
         return Err(WriteError::new(
@@ -1100,7 +1116,63 @@ pub(crate) fn validate_submission(request: &WriteRequest) -> Result<()> {
             "The idempotency key is empty, too long, or contains unsupported characters.",
         ));
     }
-    validate_reason(request.reason.as_deref())
+    validate_reason(request.reason.as_deref())?;
+    validate_operation_shape(request)
+}
+
+/// Operation-level shape checks that need no table metadata. The metadata-aware
+/// planner re-checks everything below; this copy exists so an obviously invalid
+/// request never reaches the approval queue.
+fn validate_operation_shape(request: &WriteRequest) -> Result<()> {
+    match request.operation {
+        WriteOperation::Insert => {
+            if !request.primary_key.is_empty() {
+                return Err(WriteError::new(
+                    "invalid_primary_key",
+                    "INSERT identifies its row through `values`; do not send primary_key.",
+                ));
+            }
+        }
+        WriteOperation::Update => {
+            if request.values.is_empty() {
+                return Err(WriteError::new(
+                    "invalid_request",
+                    "UPDATE requires at least one column value.",
+                ));
+            }
+            if request.primary_key.is_empty() {
+                return Err(WriteError::new(
+                    "invalid_primary_key",
+                    "UPDATE requires the complete primary key.",
+                ));
+            }
+            // A primary-key column cannot be the target of an update, and the
+            // column names are known here even though the key set is not.
+            for name in request.values.keys() {
+                if request.primary_key.contains_key(name) {
+                    return Err(WriteError::new(
+                        "primary_key_immutable",
+                        "Updating a primary-key column is not supported.",
+                    ));
+                }
+            }
+        }
+        WriteOperation::Delete => {
+            if !request.values.is_empty() {
+                return Err(WriteError::new(
+                    "invalid_request",
+                    "DELETE takes only `primary_key`; do not send values.",
+                ));
+            }
+            if request.primary_key.is_empty() {
+                return Err(WriteError::new(
+                    "invalid_primary_key",
+                    "DELETE requires the complete primary key.",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn valid_idempotency_key(key: &str) -> bool {
@@ -1706,7 +1778,9 @@ impl MetadataSession {
 /// `?,?,?` for a set-based query. Every dialect here accepts positional
 /// placeholders, so one helper covers MySQL and SQLite.
 fn placeholders(count: usize) -> String {
-    std::iter::repeat("?").take(count).collect::<Vec<_>>().join(",")
+    std::iter::repeat_n("?", count)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// `$start,$start+1,...`, for PostgreSQL numbered parameters.
@@ -1746,18 +1820,16 @@ pub async fn prepare(
         let resolved = metadata.plan(&request)?;
         let preview = match operation {
             WriteOperation::Insert => {
-                let columns = request.values.keys().map(String::as_str).collect::<Vec<_>>();
+                let columns = request
+                    .values
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
                 let existing = if resolved.primary_key.is_empty() {
                     Vec::new()
                 } else {
                     connection
-                        .rows(
-                            &request,
-                            &resolved.primary_key,
-                            &metadata,
-                            &columns,
-                            false,
-                        )
+                        .rows(&request, &resolved.primary_key, &metadata, &columns, false)
                         .await?
                 };
                 if !existing.is_empty() {
@@ -1767,7 +1839,13 @@ pub async fn prepare(
                     ));
                 }
                 WritePreview {
-                    sql: write_sql(&config.kind, &request, &resolved, &metadata, SqlValueStyle::Placeholders),
+                    sql: write_sql(
+                        &config.kind,
+                        &request,
+                        &resolved,
+                        &metadata,
+                        SqlValueStyle::Placeholders,
+                    ),
                     changes: request
                         .values
                         .iter()
@@ -1783,7 +1861,11 @@ pub async fn prepare(
                 }
             }
             WriteOperation::Update => {
-                let columns = request.values.keys().map(String::as_str).collect::<Vec<_>>();
+                let columns = request
+                    .values
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
                 let rows = connection
                     .rows(&request, &resolved.primary_key, &metadata, &columns, false)
                     .await?;
@@ -1794,7 +1876,13 @@ pub async fn prepare(
                     ));
                 };
                 WritePreview {
-                    sql: write_sql(&config.kind, &request, &resolved, &metadata, SqlValueStyle::Placeholders),
+                    sql: write_sql(
+                        &config.kind,
+                        &request,
+                        &resolved,
+                        &metadata,
+                        SqlValueStyle::Placeholders,
+                    ),
                     changes: request
                         .values
                         .iter()
@@ -1810,7 +1898,11 @@ pub async fn prepare(
                 }
             }
             WriteOperation::Delete => {
-                let keys = resolved.primary_key.keys().map(String::as_str).collect::<Vec<_>>();
+                let keys = resolved
+                    .primary_key
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
                 let rows = connection
                     .rows(&request, &resolved.primary_key, &metadata, &keys, false)
                     .await?;
@@ -1821,7 +1913,13 @@ pub async fn prepare(
                     ));
                 }
                 WritePreview {
-                    sql: write_sql(&config.kind, &request, &resolved, &metadata, SqlValueStyle::Placeholders),
+                    sql: write_sql(
+                        &config.kind,
+                        &request,
+                        &resolved,
+                        &metadata,
+                        SqlValueStyle::Placeholders,
+                    ),
                     changes: resolved
                         .primary_key
                         .iter()
@@ -2215,6 +2313,31 @@ mod submission_tests {
         assert_eq!(
             validate_submission(&invalid).unwrap_err().code,
             "invalid_request"
+        );
+    }
+
+    #[test]
+    fn submission_rejects_a_delete_carrying_values() {
+        let mut invalid = request(Some("Remove one row."));
+        invalid.operation = WriteOperation::Delete;
+        invalid.primary_key =
+            BTreeMap::from([("id".to_string(), WriteValue::Number("1".to_string()))]);
+        assert_eq!(
+            validate_submission(&invalid).unwrap_err().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn submission_rejects_an_update_that_rewrites_its_primary_key() {
+        let mut invalid = request(Some("Change the key."));
+        invalid.operation = WriteOperation::Update;
+        invalid.primary_key =
+            BTreeMap::from([("id".to_string(), WriteValue::Number("1".to_string()))]);
+        invalid.values = BTreeMap::from([("id".to_string(), WriteValue::Number("2".to_string()))]);
+        assert_eq!(
+            validate_submission(&invalid).unwrap_err().code,
+            "primary_key_immutable"
         );
     }
 }
