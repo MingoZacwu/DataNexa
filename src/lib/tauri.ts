@@ -18,6 +18,8 @@ import type {
   JdbcStatus,
   JdbcStorageStatus,
   McpToolInfo,
+  PluginGrant,
+  PluginGrantUpdate,
   PolicyCheckResult,
   ResetOutcome,
   ServerConfig,
@@ -105,6 +107,7 @@ const mockSnapshot: AppSnapshot = {
     server: {
       host: "127.0.0.1",
       port: 17321,
+      plugin_port: 17432,
       require_token: true,
       token: null
     },
@@ -211,6 +214,20 @@ const mockSnapshot: AppSnapshot = {
     }
   ]
 };
+
+let mockPluginGrants: PluginGrant[] = import.meta.env.DEV && !isTauri ? [{
+  id: "plugin:preview-sample",
+  agent_name: "Sample Agent",
+  plugin_name: "Example Database Plugin",
+  plugin_version: "0.2.2",
+  agent_version: "1.0.0",
+  expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+  status: "active",
+  denied_connections: [],
+  denied_tools: [],
+  logs_allowed: true,
+  write_grants: { local_mysql: ["insert"] }
+}] : [];
 
 const mockJdbcStatus: JdbcStatus = {
   runtime: {
@@ -362,6 +379,47 @@ function normalizeResponse<T>(response: T): T {
   return response;
 }
 
+function updateMockPluginGrant(id: string, update: PluginGrantUpdate) {
+  const grant = mockPluginGrants.find((item) => item.id === id);
+  if (!grant) throw new Error("not_found");
+  const setMembers = <T>(current: T[], values: T[], present: boolean) => [
+    ...current.filter((value) => !values.includes(value)),
+    ...(present ? values : [])
+  ];
+  const next = { ...grant };
+  switch (update.action) {
+    case "delete":
+      mockPluginGrants = mockPluginGrants.filter((item) => item.id !== id);
+      return;
+    case "rename":
+      next.plugin_name = update.name.trim();
+      if (!next.plugin_name || [...next.plugin_name].length > 80 || /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(next.plugin_name)) throw new Error("invalid_request");
+      break;
+    case "set_connection":
+      next.denied_connections = setMembers(grant.denied_connections, [update.connection_id], !update.allowed);
+      break;
+    case "set_tool": {
+      const names = isWriteTool(update.tool_name)
+        ? mockSnapshot.tools.filter((tool) => isWriteTool(tool.name)).map((tool) => tool.name)
+        : [update.tool_name];
+      next.denied_tools = setMembers(grant.denied_tools, names, !update.allowed);
+      break;
+    }
+    case "set_logs":
+      next.logs_allowed = update.allowed;
+      break;
+    case "set_write": {
+      const { connection_id, operation, allowed } = update;
+      const operations = setMembers(grant.write_grants[connection_id] ?? [], [operation], allowed);
+      next.write_grants = { ...grant.write_grants };
+      if (operations.length > 0) next.write_grants[connection_id] = operations;
+      else delete next.write_grants[connection_id];
+      break;
+    }
+  }
+  mockPluginGrants = mockPluginGrants.map((item) => item.id === id ? next : item);
+}
+
 function applyMockMutation<T>(name: string, args: Record<string, unknown> | undefined, fallback: T): T {
   const input = args ?? {};
   const changeToken = (update: (token: AccessTokenInfo) => AccessTokenInfo) => {
@@ -375,6 +433,7 @@ function applyMockMutation<T>(name: string, args: Record<string, unknown> | unde
       mockSnapshot.access_tokens = [...mockSnapshot.access_tokens, { id, name: String(input.name), enabled: true, created_at: now, updated_at: now, denied_connections: [], denied_tools: [], write_grants: [] }];
       return { token_id: id, secret: "preview-only-secret" } as T;
     }
+    case "update_plugin_grant": updateMockPluginGrant(String(input.id), input.update as PluginGrantUpdate); break;
     case "rename_access_token": changeToken((token) => ({ ...token, name: String(input.name) })); break;
     case "set_access_token_enabled": changeToken((token) => ({ ...token, enabled: Boolean(input.enabled) })); break;
     case "rotate_access_token": changeToken((token) => token); break;
@@ -609,6 +668,8 @@ export const api = {
   renameAccessToken: (id: string, name: string) => command<AppSnapshot>("rename_access_token", { id, name }, mockSnapshot),
   setAccessTokenEnabled: (id: string, enabled: boolean) => command<AppSnapshot>("set_access_token_enabled", { id, enabled }, mockSnapshot),
   rotateAccessToken: (id: string) => command<AccessTokenSecretResult>("rotate_access_token", { id }, { token_id: id, secret: "preview-rotated-secret" }),
+  listPluginGrants: () => command<PluginGrant[]>("list_plugin_grants", undefined, mockPluginGrants),
+  updatePluginGrant: (id: string, update: PluginGrantUpdate) => command<null>("update_plugin_grant", { id, update }, import.meta.env.DEV ? null : undefined),
   deleteAccessToken: (id: string) => command<AppSnapshot>("delete_access_token", { id }, mockSnapshot),
   getAccessTokenSecret: (id: string) => command<AccessTokenSecretResult>("get_access_token_secret", { id }, { token_id: id, secret: "preview-token-secret" }),
   setTokenConnectionAllowed: (tokenId: string, connectionId: string, allowed: boolean) => command<AppSnapshot>("set_token_connection_allowed", { tokenId, connectionId, allowed }, mockSnapshot),

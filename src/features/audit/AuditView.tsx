@@ -124,7 +124,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
       <div className="audit-table">
         <div className="audit-row header">
           <span>{t.audit.time}</span>
-          <span>{t.access.tokens}</span>
+          <span>{t.audit.requestSource}</span>
           <span>{t.audit.tool}</span>
           <span>{t.audit.connection}</span>
           <span>{t.audit.status}</span>
@@ -137,7 +137,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
             pageEvents.map((event) => (
               <button type="button" className="audit-row audit-button" key={event.id} onClick={() => onSelect(event)}>
                 <span>{new Date(event.timestamp).toLocaleString(locale)}</span>
-                <span>{auditTokenListLabel(t, event)}</span>
+                <span>{auditTokenListLabel(t, locale, event)}</span>
                 <span title={auditToolLabel(t, locale, event.tool)}>{event.operation ? `${event.operation.toUpperCase()} · ` : ""}{auditToolLabel(t, locale, event.tool)}</span>
                 <span title={[event.connection_name ?? event.connection_id, auditTarget(event)].filter(Boolean).join(" · ")}>{event.connection_name ?? event.connection_id ?? "—"}</span>
                 <span title={auditStatusLabel(t, event, locale)}>
@@ -185,7 +185,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
                 <optgroup label={t.audit.statusAccessGroup}>{(["allowed", "denied", "error", "timeout", "truncated"] as AuditEvent["status"][]).map((status) => <option key={status} value={status}>{statusLabel(t, status)}</option>)}</optgroup>
                 <optgroup label={t.audit.statusWriteGroup}>{auditWriteStatusGroups.map((group) => <option key={group.value} value={group.value}>{auditWriteStatusGroupLabel(locale, group.value)}</option>)}</optgroup>
               </select></label>
-              <label><span>{t.access.tokens}</span><select value={draftFilters.token} onChange={(event) => setDraftFilters({ ...draftFilters, token: event.target.value })}><option value="">{t.audit.all}</option>{auditTokenOptions(t, tokens, events).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              <label><span>{t.audit.requestSource}</span><select value={draftFilters.token} onChange={(event) => setDraftFilters({ ...draftFilters, token: event.target.value })}><option value="">{t.audit.all}</option>{auditTokenOptions(t, locale, tokens, events).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             </div>
             {invalidDateRange && <p className="audit-filter-error">{t.audit.invalidDateRange}</p>}
             <div className="dialog-actions"><button type="button" className="button ghost" onClick={() => onFilterOpenChange(false)}>{t.common.cancel}</button><button type="button" className="button primary" disabled={invalidDateRange} onClick={() => { onFiltersChange(draftFilters); setPage(1); onFilterOpenChange(false); }}>{t.audit.applyFilter}</button></div>
@@ -221,7 +221,7 @@ export function AuditDetailDialog({ t, locale, event, onClose }: { t: I18nMessag
               </div>
 
               <dl className="detail-grid">
-                <div><dt>{t.access.tokens}</dt><dd>{auditTokenLabel(t, event)}</dd></div>
+                <div><dt>{t.audit.requestSource}</dt><dd>{auditTokenLabel(t, locale, event)}</dd></div>
                 <div>
                   <dt>{t.audit.tool}</dt>
                   <dd>{auditToolLabel(t, locale, event.tool)}</dd>
@@ -318,7 +318,8 @@ function accessSourceLabel(t: I18nMessages, source: string) {
   return source;
 }
 
-function auditTokenLabel(t: I18nMessages, event: AuditEvent) {
+function auditTokenLabel(t: I18nMessages, locale: Locale, event: AuditEvent) {
+  if (event.access_source === "plugin_api") return auditTokenListLabel(t, locale, event);
   if (!event.token_id) return accessSourceLabel(t, event.access_source);
   const shortId = event.token_id.replace(/-/g, "").slice(0, 8).toUpperCase();
   const name = event.token_name ?? shortId;
@@ -326,13 +327,19 @@ function auditTokenLabel(t: I18nMessages, event: AuditEvent) {
   return event.token_deleted ? `${identity} (${t.access.deletedSuffix})` : identity;
 }
 
-function auditTokenListLabel(t: I18nMessages, event: AuditEvent) {
+function auditTokenListLabel(t: I18nMessages, locale: Locale, event: AuditEvent) {
+  if (event.access_source === "plugin_api") {
+    const label = locale === "zh-CN" ? "插件" : "Plugin";
+    const identity = event.token_name ?? event.token_id?.replace(/^plugin:/, "").slice(0, 8);
+    const text = identity ? `${label} · ${identity}` : label;
+    return event.token_deleted ? `${text} (${t.access.deletedSuffix})` : text;
+  }
   if (!event.token_id) return accessSourceLabel(t, event.access_source);
   const name = event.token_name ?? event.token_id.replace(/-/g, "").slice(0, 8).toUpperCase();
   return event.token_deleted ? `${name} (${t.access.deletedSuffix})` : name;
 }
 
-function auditTokenOptions(t: I18nMessages, tokens: AccessTokenInfo[], events: AuditEvent[]) {
+function auditTokenOptions(t: I18nMessages, locale: Locale, tokens: AccessTokenInfo[], events: AuditEvent[]) {
   const options = new Map<string, string>();
   for (const token of tokens) {
     const shortId = token.id.replace(/-/g, "").slice(0, 8).toUpperCase();
@@ -340,7 +347,7 @@ function auditTokenOptions(t: I18nMessages, tokens: AccessTokenInfo[], events: A
   }
   for (const event of events) {
     const value = event.token_id ?? event.access_source;
-    const label = event.token_id ? auditTokenLabel(t, event) : accessSourceLabel(t, event.access_source);
+    const label = (event.token_id || event.access_source === "plugin_api") ? auditTokenLabel(t, locale, event) : accessSourceLabel(t, event.access_source);
     if (!options.has(value)) options.set(value, label);
   }
   return [...options].map(([value, label]) => ({ value, label }));

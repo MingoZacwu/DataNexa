@@ -1,23 +1,26 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import clsx from "clsx";
-import { ChevronDown, Clipboard, KeyRound, PenLine, Pencil, Power, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
+import { ChevronDown, Clipboard, FileText, KeyRound, PenLine, Pencil, Plug, Power, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
+import { pluginMessages, usePluginGrants } from "./plugin-grants";
 import { useEffect, useState, type FormEvent } from "react";
 import type { I18nMessages, Locale } from "../../i18n";
 import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName } from "../../write-i18n";
-import type { AccessTokenInfo, ConnectionConfig, McpToolInfo } from "../../types";
+import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from "../../types";
 import { DATABASE_LOGOS } from "../../app/assets";
 import { toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
+import { AccessListEmpty } from "./AccessListEmpty";
 
 type PermissionTab = "connections" | "tools";
 type TokenDialogMode = "create" | "rename" | "rotate" | "delete" | null;
+type PluginDialogSelection = { grant: PluginGrant; mode: "rename" | "delete" };
 
 export function AccessControlView({
   t, locale, tokens, connections, tools, requireToken, busy, selectedId, onSelectedIdChange,
   createRequest, onCreateRequestHandled,
   onEnableAuthentication, onCreate, onRename, onToggle, onRotate, onDelete,
-  onCopyPrompt, onConnectionAllowed, onToolAllowed
+  onCopyPrompt, onConnectionAllowed, onToolAllowed, onPluginPermissionError
 }: {
   t: I18nMessages;
   locale: Locale;
@@ -39,8 +42,15 @@ export function AccessControlView({
   onCopyPrompt: (id: string) => void;
   onConnectionAllowed: (tokenId: string, connectionId: string, allowed: boolean) => void;
   onToolAllowed: (tokenId: string, toolName: string, allowed: boolean) => void;
+  onPluginPermissionError: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<PermissionTab>("connections");
+  const [tab, setTab] = useState<PermissionTab | null>("connections");
+  const [subject, setSubject] = useState<"tokens" | "plugins">("tokens");
+  const [pluginId, setPluginId] = useState("");
+  const [pluginDialog, setPluginDialog] = useState<PluginDialogSelection | null>(null);
+  const plugins = usePluginGrants();
+  const pt = pluginMessages(locale);
+  const selectedPlugin = plugins.grants?.find((grant) => grant.id === pluginId) ?? plugins.grants?.[0];
   const [dialog, setDialog] = useState<TokenDialogMode>(null);
   const [name, setName] = useState("");
   const selected = tokens.find((token) => token.id === selectedId) ?? tokens[0];
@@ -51,11 +61,17 @@ export function AccessControlView({
 
   useEffect(() => {
     if (createRequest > 0) {
+      setSubject("tokens");
       setName("");
       setDialog("create");
       onCreateRequestHandled();
     }
   }, [createRequest, onCreateRequestHandled]);
+
+  const openPluginDialog = (grant: PluginGrant, mode: PluginDialogSelection["mode"]) => {
+    setPluginId(grant.id);
+    setPluginDialog({ grant, mode });
+  };
 
   const submitName = async (event: FormEvent) => {
     event.preventDefault();
@@ -65,24 +81,13 @@ export function AccessControlView({
     if (succeeded) setDialog(null);
   };
 
-  if (!requireToken) {
-    return (
-      <section className="panel access-prerequisite">
-        <span className="access-prerequisite-icon"><ShieldAlert size={28} /></span>
-        <h2>{t.access.authenticationRequired}</h2>
-        <p>{t.access.authenticationRequiredText}</p>
-        <button type="button" className="button primary" onClick={onEnableAuthentication} disabled={busy}><KeyRound size={16} />{t.access.enableAuthentication}</button>
-      </section>
-    );
-  }
-
   return (
     <>
       <section className="access-workbench">
         <div className="panel access-browser">
-          <div className="data-list-header"><span>{t.access.tokens}</span><span>{tokens.length}</span></div>
-          <div className="access-token-list page-scroll-list">
-            {tokens.length === 0 ? <div className="empty-state">{t.access.empty}</div> : tokens.map((token) => (
+          <PermissionSectionButton active={subject === "tokens"} label={t.access.mcpTokens} count={String(tokens.length)} onClick={() => { if (subject !== "tokens") { setSubject("tokens"); onSelectedIdChange(tokens[0]?.id ?? ""); setTab("connections"); } }} />
+          {subject === "tokens" && <div className="access-token-list page-scroll-list">
+            {tokens.length === 0 ? <AccessListEmpty kind="token" label={t.access.emptyList} /> : !requireToken ? <div className="empty-state">{t.access.authenticationRequired}</div> : tokens.map((token) => (
               <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
                 <button type="button" className="access-token-select" onClick={() => onSelectedIdChange(token.id)}>
                   <span className="token-glyph"><KeyRound size={17} /></span>
@@ -96,11 +101,40 @@ export function AccessControlView({
                 </div>
               </div>
             ))}
-          </div>
+          </div>}
+          <PermissionSectionButton active={subject === "plugins"} label={pt.title} count={plugins.grants ? String(plugins.grants.length) : "—"} onClick={() => { if (subject !== "plugins") { setSubject("plugins"); setPluginId(""); void plugins.refresh(); } }} />
+          {subject === "plugins" && <div className="access-token-list page-scroll-list">
+            {!plugins.grants && (plugins.loadFailed
+              ? <div className="empty-state" role="alert">{pt.loadFailed} <button type="button" className="button ghost" onClick={() => void plugins.refresh()}>{pt.retry}</button></div>
+              : <div className="empty-state" role="status">{pt.loading}</div>)}
+            {plugins.grants?.length === 0 && <AccessListEmpty kind="plugin" label={pt.empty} />}
+            {plugins.grants?.map((grant) => (
+              <div className={clsx("access-token-row access-plugin-row", grant.id === selectedPlugin?.id && "selected")} key={grant.id}>
+                <button type="button" className="access-token-select" onClick={() => setPluginId(grant.id)}>
+                  <span className="token-glyph"><Plug size={17} /></span>
+                  <span className="access-token-copy">
+                    <span><strong>{grant.plugin_name}</strong><StatusPill tone={grant.status === "active" ? "green" : "slate"} label={pt[grant.status]} /></span>
+                    <span className="access-plugin-list-agent">{grant.agent_name}</span>
+                  </span>
+                </button>
+                {grant.status !== "awaiting_activation" && <div className="row-actions">
+                  <IconTooltip label={pt.rename}><button type="button" className="icon-button" onClick={() => openPluginDialog(grant, "rename")} disabled={plugins.busy} aria-label={pt.rename}><Pencil size={16} /></button></IconTooltip>
+                  <IconTooltip label={pt.delete}><button type="button" className="icon-button danger" onClick={() => openPluginDialog(grant, "delete")} disabled={plugins.busy} aria-label={pt.delete}><Trash2 size={16} /></button></IconTooltip>
+                </div>}
+              </div>
+            ))}
+          </div>}
         </div>
 
         <aside className="panel access-inspector">
-          {selected ? (
+          {subject === "plugins" ? (selectedPlugin ? <PluginInspector key={selectedPlugin.id} grant={selectedPlugin} t={t} locale={locale} connections={connections} tools={tools} plugins={plugins} onPermissionError={onPluginPermissionError} /> : <div className="empty-state access-empty-inspector">{plugins.grants ? pt.emptyHelp : plugins.loadFailed ? pt.loadFailed : pt.loading}</div>) : !requireToken ? (
+            <section className="access-prerequisite">
+              <span className="access-prerequisite-icon"><ShieldAlert size={28} /></span>
+              <h2>{t.access.authenticationRequired}</h2>
+              <p>{t.access.authenticationRequiredText}</p>
+              <button type="button" className="button primary" onClick={onEnableAuthentication} disabled={busy}><KeyRound size={16} />{t.access.enableAuthentication}</button>
+            </section>
+          ) : selected ? (
             <>
               <div className="access-inspector-heading">
                 <div className="access-token-identity"><span className="token-glyph large"><KeyRound size={20} /></span><div><span><strong>{selected.name}</strong><StatusPill tone={selected.enabled ? "green" : "slate"} label={selected.enabled ? t.access.enabled : t.access.disabled} /></span><code>{shortId(selected.id)}</code></div></div>
@@ -135,6 +169,10 @@ export function AccessControlView({
         </aside>
       </section>
 
+      {pluginDialog && <PluginGrantDialog
+        selection={pluginDialog} t={t} locale={locale} busy={plugins.busy}
+        onClose={() => setPluginDialog(null)} onUpdate={plugins.update}
+      />}
       <TokenDialog t={t} mode={dialog} name={name} busy={busy} onNameChange={setName} onClose={() => setDialog(null)} onSubmit={submitName} onConfirm={async () => {
         if (!selected) return;
         const succeeded = dialog === "rotate"
@@ -143,6 +181,98 @@ export function AccessControlView({
         if (succeeded) setDialog(null);
       }} />
     </>
+  );
+}
+
+function PluginInspector({ grant, t, locale, connections, tools, plugins, onPermissionError }: { grant: PluginGrant; t: I18nMessages; locale: Locale; connections: ConnectionConfig[]; tools: McpToolInfo[]; plugins: ReturnType<typeof usePluginGrants>; onPermissionError: (message: string) => void }) {
+  const [tab, setTab] = useState<PermissionTab | null>("connections");
+  const pt = pluginMessages(locale);
+  const disabled = plugins.busy || grant.status !== "active";
+  const activeConnections = connections.filter((item) => item.enabled);
+  const activeTools = tools.filter((item) => item.enabled);
+  const allowTool = (tool: McpToolInfo) => !grant.denied_tools.includes(tool.name) && (!isWriteTool(tool.name) || !grant.denied_tools.includes(WRITE_GROUP_TOOL));
+  const sectionToggle = (section: PermissionTab) => setTab((current) => current === section ? null : section);
+  const updatePermission = async (update: Parameters<typeof plugins.update>[1]) => {
+    if (!await plugins.update(grant.id, update)) onPermissionError(pt.failed);
+  };
+  return <>
+    <div className="access-inspector-heading access-plugin-heading">
+      <div className="access-token-identity">
+        <span className="token-glyph large"><Plug size={20} /></span>
+        <div><span><strong>{grant.plugin_name}</strong><StatusPill tone={grant.status === "active" ? "green" : "slate"} label={pt[grant.status]} /></span></div>
+      </div>
+    </div>
+    <dl className="access-token-meta">
+      <div><dt>{pt.version}</dt><dd title={grant.plugin_version}>{grant.plugin_version}</dd></div>
+      <div><dt>{pt.expires}</dt><dd>{new Date(grant.expires_at).toLocaleString(locale)}</dd></div>
+      <div className="access-plugin-agent">
+        <dt>{pt.agent}</dt>
+        <dd>{grant.agent_name}{grant.agent_version && ` · ${grant.agent_version}`}</dd>
+      </div>
+    </dl>
+    <div className="access-permission-accordion">
+      <PermissionSectionButton active={tab === "connections"} label={t.access.databasePermissions} count={`${activeConnections.filter((item) => !grant.denied_connections.includes(item.id)).length} / ${activeConnections.length}`} onClick={() => sectionToggle("connections")} />
+      {tab === "connections" && <div className="access-permission-list page-scroll-list">{connections.map((connection) => <PermissionRow key={connection.id} icon={<img src={DATABASE_LOGOS[connection.type]} alt="" />} iconClassName="permission-icon" title={connection.name} detail={connection.enabled ? connection.database : t.access.globallyDisabled} checked={connection.enabled && !grant.denied_connections.includes(connection.id)} disabled={disabled || !connection.enabled} globallyDisabled={!connection.enabled} label={t.access.allowConnection} onChange={(allowed) => void updatePermission({ action: "set_connection", connection_id: connection.id, allowed })} />)}</div>}
+      <PermissionSectionButton active={tab === "tools"} label={t.access.toolPermissions} count={`${activeTools.filter(allowTool).length} / ${activeTools.length}`} onClick={() => sectionToggle("tools")} />
+      {tab === "tools" && <div className="access-permission-list page-scroll-list">
+        {tools.filter((tool) => !isWriteTool(tool.name)).map((tool) => {
+          const ToolIcon = toolIcon(tool.name);
+          return <PermissionRow key={tool.name} icon={<ToolIcon size={16} />} iconClassName="tool-icon" title={writeToolName(locale, tool.name) ?? toolDisplayName(t, tool.name)} detail={tool.enabled ? tool.name : t.access.globallyDisabled} checked={tool.enabled && allowTool(tool)} disabled={disabled || !tool.enabled} globallyDisabled={!tool.enabled} label={t.access.allowTool} onChange={(allowed) => void updatePermission({ action: "set_tool", tool_name: tool.name, allowed })} />;
+        })}
+        <WriteToolGroup t={t} locale={locale} tools={tools.filter((tool) => isWriteTool(tool.name))} token={grant} busy={disabled} onChange={(allowed) => void updatePermission({ action: "set_tool", tool_name: WRITE_GROUP_TOOL, allowed })} />
+        <PermissionRow icon={<FileText size={16} />} iconClassName="tool-icon" title={pt.logs} detail="" checked={grant.logs_allowed} disabled={disabled} globallyDisabled={false} label={t.access.allowTool} onChange={(allowed) => void updatePermission({ action: "set_logs", allowed })} />
+      </div>}
+    </div>
+  </>;
+}
+
+function PluginGrantDialog({ selection: { grant, mode }, t, locale, busy, onClose, onUpdate }: {
+  selection: PluginDialogSelection;
+  t: I18nMessages;
+  locale: Locale;
+  busy: boolean;
+  onClose: () => void;
+  onUpdate: ReturnType<typeof usePluginGrants>["update"];
+}) {
+  const pt = pluginMessages(locale);
+  const rename = mode === "rename";
+  const [name, setName] = useState(grant.plugin_name);
+  const [failed, setFailed] = useState(false);
+  const cleanName = name.trim();
+  const canRename = cleanName.length > 0 && [...cleanName].length <= 80 && cleanName !== grant.plugin_name;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || (rename && !canRename)) return;
+    setFailed(false);
+    const succeeded = await onUpdate(grant.id, rename ? { action: "rename", name: cleanName } : { action: "delete" });
+    if (succeeded) onClose();
+    else setFailed(true);
+  }
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className={clsx("policy-dialog access-dialog", !rename && "compact")}>
+          <div className="dialog-titlebar"><div>
+            <Dialog.Title>{rename ? pt.rename : `${pt.delete} · ${grant.plugin_name}`}</Dialog.Title>
+            <Dialog.Description>{rename ? pt.renameHelp : pt.deleteHelp}</Dialog.Description>
+          </div></div>
+          <form onSubmit={submit}>
+            {rename && <label className="field">
+              <span>{pt.name}</span>
+              <input autoFocus value={name} onChange={(event) => { setName(event.target.value); setFailed(false); }} maxLength={160} disabled={busy} required />
+            </label>}
+            {failed && <p className="field-note" role="alert">{rename ? pt.renameFailed : pt.failed}</p>}
+            <footer>
+              <Dialog.Close asChild><button type="button" className="button ghost" disabled={busy}>{t.common.cancel}</button></Dialog.Close>
+              <button type="submit" className={clsx("button", rename ? "primary" : "danger-solid")} disabled={busy || (rename && !canRename)}>{rename ? t.access.save : pt.delete}</button>
+            </footer>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -160,11 +290,12 @@ function PermissionRow({ icon, iconClassName, title, detail, checked, disabled, 
  * only switch; the three tools hang below it as read-only members, mirroring
  * the tree on the Tools page.
  */
-function WriteToolGroup({ t, locale, tools, token, busy, onChange }: { t: I18nMessages; locale: Locale; tools: McpToolInfo[]; token: AccessTokenInfo; busy: boolean; onChange: (checked: boolean) => void }) {
+function WriteToolGroup({ t, locale, tools, token, busy, onChange }: { t: I18nMessages; locale: Locale; tools: McpToolInfo[]; token: Pick<AccessTokenInfo, "denied_tools">; busy: boolean; onChange: (checked: boolean) => void }) {
   const wt = writeMessages[locale];
   if (tools.length === 0) return null;
-  const allowed = tools.every((tool) => tool.enabled && !token.denied_tools.includes(tool.name));
-  const globallyOff = tools.every((tool) => !tool.enabled);
+  const globallyOn = tools.filter((tool) => tool.enabled);
+  const globallyOff = globallyOn.length === 0;
+  const allowed = !globallyOff && globallyOn.every((tool) => !token.denied_tools.includes(tool.name));
   return (
     <div className="access-write-group">
       <div className={clsx("access-permission-row", "access-write-group-row", busy && "disabled")}>

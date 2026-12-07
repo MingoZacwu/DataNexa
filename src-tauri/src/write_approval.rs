@@ -39,7 +39,7 @@ struct PreviewSession {
     window_open: bool,
 }
 
-fn trusted_window_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
+pub(crate) fn trusted_window_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
     let local_asset = url.port().is_none()
         && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
             || (matches!(url.scheme(), "http" | "https")
@@ -58,7 +58,7 @@ fn trusted_window_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
         && url.fragment().is_none()
 }
 
-fn validate_caller(window: &WebviewWindow, expected_label: &str) -> Result<(), String> {
+pub(crate) fn validate_caller(window: &WebviewWindow, expected_label: &str) -> Result<(), String> {
     if window.label() != expected_label {
         return Err("Only the matching native approval window may use this command.".to_string());
     }
@@ -151,6 +151,11 @@ fn spawn_ready_watchdog(app: &AppHandle) {
 }
 
 pub async fn show_write_approval(app: &AppHandle) -> Result<(), String> {
+    let coordinator = app.state::<crate::plugin_approval::ApprovalWindows>();
+    let _window = coordinator.0.lock().await;
+    if app.get_webview_window(crate::plugin_approval::WINDOW_LABEL).is_some() {
+        return Ok(()); // The plugin window retries presenting a queued write after closing.
+    }
     let state = app.state::<Arc<AppState>>().inner().clone();
     if state
         .writes
@@ -203,6 +208,11 @@ pub async fn open_write_approval(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn preview_write_approval(app: AppHandle) -> Result<(), String> {
+    let coordinator = app.state::<crate::plugin_approval::ApprovalWindows>();
+    let _window = coordinator.0.lock().await;
+    if app.get_webview_window(crate::plugin_approval::WINDOW_LABEL).is_some() {
+        return Err("A plugin access approval is open.".into());
+    }
     let controller = app.state::<PreviewWindowState>();
     let mut session = controller.session.lock().await;
     if session.closing {

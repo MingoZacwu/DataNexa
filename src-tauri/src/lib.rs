@@ -11,9 +11,14 @@ mod i18n;
 mod jdbc;
 mod jdbc_runtime;
 mod mcp;
+mod plugin_access;
+mod plugin_api;
+mod plugin_approval;
+mod plugin_tools;
 mod policy;
 mod startup;
 mod state;
+mod tool_execution;
 mod transfer_crypto;
 mod vault;
 mod write;
@@ -145,7 +150,7 @@ pub(crate) fn apply_system_material(
         // square corners show through the rounded window edge.
         let radius = matches!(
             window.label(),
-            write_approval::WINDOW_LABEL | write_approval::PREVIEW_WINDOW_LABEL
+            write_approval::WINDOW_LABEL | write_approval::PREVIEW_WINDOW_LABEL | plugin_approval::WINDOW_LABEL
         )
         .then_some(12.0);
         window_vibrancy::apply_vibrancy(
@@ -566,7 +571,7 @@ pub(crate) fn sync_dock_visibility(app: &AppHandle) {
             let main_visible = app_for_check
                 .get_webview_window("main")
                 .is_some_and(|window| window.is_visible().unwrap_or(true));
-            let approval_visible = write_approval::is_visible(&app_for_check);
+            let approval_visible = write_approval::is_visible(&app_for_check) || plugin_approval::is_visible(&app_for_check);
             if startup::set_app_in_dock(main_visible || approval_visible).is_err() {
                 debug_log::warn(
                     "window",
@@ -658,6 +663,7 @@ pub fn run() {
             app.manage(Arc::new(MainWindowState::default()));
             app.manage(write_approval::ApprovalWindowState::default());
             app.manage(write_approval::PreviewWindowState::default());
+            app.manage(plugin_approval::ApprovalWindows::default());
             app.manage(ExitState::default());
 
             let tray_icon = status_tray_icon(TrayMcpStatus::Stopped);
@@ -683,6 +689,10 @@ pub fn run() {
 
             let state = app.state::<Arc<AppState>>().inner().clone();
             let config_failed = state.config_error().is_some();
+            if !config_failed {
+                let plugin_state = state.clone();
+                tauri::async_runtime::spawn(async move { plugin_api::start(&plugin_state).await });
+            }
             let autostart = std::env::args().any(|arg| arg == "--autostart");
             let login_launch = autostart || startup::launched_at_login();
             let (configured, auto_run_mcp, auto_lightweight_mode) = state
@@ -866,6 +876,13 @@ pub fn run() {
             _ => {}
         })
         .on_window_event(|window, event| {
+            if window.label() == plugin_approval::WINDOW_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    plugin_approval::native_close_requested(window.app_handle());
+                }
+                return;
+            }
             if window.label() == write_approval::PREVIEW_WINDOW_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -896,6 +913,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_snapshot,
+            plugin_approval::get_plugin_approval,
+            plugin_approval::ready_plugin_approval,
+            plugin_approval::decide_plugin_approval,
+            plugin_approval::drag_plugin_approval,
+            plugin_approval::list_plugin_grants,
+            plugin_approval::update_plugin_grant,
             get_boot_status,
             reset_corrupt_config,
             open_config_directory,
@@ -984,6 +1007,8 @@ pub fn run() {
                     write_approval::native_preview_destroyed(app);
                 } else if label == write_approval::WINDOW_LABEL {
                     write_approval::native_destroyed(app);
+                } else if label == plugin_approval::WINDOW_LABEL {
+                    plugin_approval::native_destroyed(app);
                 } else if label == "main" {
                     sync_dock_visibility(app);
                 }

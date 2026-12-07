@@ -10,6 +10,7 @@ use crate::config::{AppConfig, ConfigLoadFailure, ConfigStore};
 use crate::db::DatabaseManager;
 use crate::jdbc::JdbcManager;
 use crate::mcp::McpRuntime;
+use crate::plugin_access::PluginAccess;
 use crate::vault::CredentialVault;
 use crate::write_operations::WriteManager;
 
@@ -27,10 +28,12 @@ pub struct AppState {
     pub vault: CredentialVault,
     pub audit: AuditLogger,
     pub access: AccessControlStore,
+    pub(crate) plugin_access: PluginAccess,
+    pub(crate) plugin_listener: Mutex<crate::plugin_api::ListenerRuntime>,
     pub db: DatabaseManager,
     pub jdbc: JdbcManager,
     pub writes: WriteManager,
-    pub execution_limits: crate::mcp::ExecutionLimits,
+    pub(crate) execution_limits: crate::tool_execution::ExecutionLimits,
     pub jdbc_lifecycle: Mutex<()>,
     pub mcp: RwLock<McpRuntime>,
     pub mcp_lifecycle: Mutex<()>,
@@ -71,6 +74,13 @@ impl AppState {
         let audit = AuditLogger::new(&app)?;
         let access = AccessControlStore::new(&app)?;
         access.initialize(&store, &mut config).await?;
+        let plugin_access = match PluginAccess::new(store.path().with_file_name("plugin-grants.json")) {
+            Ok(store) => store,
+            Err(_) => {
+                crate::debug_log::error("plugin_api", format_args!("Plugin authorization storage is unavailable"));
+                PluginAccess::unavailable()
+            }
+        };
         let writes = match WriteManager::new(&app).await {
             Ok(manager) => manager,
             Err(_) => {
@@ -92,16 +102,38 @@ impl AppState {
             vault: CredentialVault::new(),
             audit,
             access,
+            plugin_access,
+            plugin_listener: Mutex::default(),
             db: DatabaseManager::default(),
             jdbc: JdbcManager::new(app),
             writes,
-            execution_limits: crate::mcp::ExecutionLimits::default(),
+            execution_limits: crate::tool_execution::ExecutionLimits::default(),
             jdbc_lifecycle: Mutex::new(()),
             mcp: RwLock::new(McpRuntime::default()),
             mcp_lifecycle: Mutex::new(()),
             mcp_cancellation: RwLock::new(CancellationToken::new()),
             emergency_disabled: AtomicBool::new(false),
         })
+    }
+
+    pub(crate) async fn plugin_service_state(&self) -> &'static str {
+        if self.is_emergency_disabled() {
+            return "emergency";
+        }
+        let runtime = self.mcp.read().await;
+        if let Some(transition) = runtime.transition {
+            return transition;
+        }
+        if self.config_error().is_some() || !self.plugin_access.is_available() {
+            return "unavailable";
+        }
+        if !runtime.running {
+            return "mcp_stopped";
+        }
+        if self.mcp_cancellation.read().await.is_cancelled() {
+            return "unavailable";
+        }
+        "ready"
     }
 
     pub async fn mcp_cancellation_token(&self) -> CancellationToken {
@@ -121,6 +153,12 @@ impl AppState {
     pub async fn close_database_sessions(&self) {
         self.cancel_mcp_requests().await;
         tokio::join!(self.db.close_all(), self.jdbc.shutdown_sessions());
+    }
+
+    pub(crate) async fn renew_mcp_cancellation(&self) {
+        let mut cancellation = self.mcp_cancellation.write().await;
+        cancellation.cancel();
+        *cancellation = CancellationToken::new();
     }
 
     pub async fn reset_mcp_cancellation(&self) {

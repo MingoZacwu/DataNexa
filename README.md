@@ -130,6 +130,10 @@ pnpm run build
 
 > DataNexa 只能为当前构建平台生成原生应用。若需要 Windows、macOS 和 Linux 版本，请分别在对应系统上构建。
 
+## 本机插件接入
+
+原生 Agent 插件也可以直接使用本机 HTTP 接口，无需使用 MCP 协议。见 [部署与接入说明](docs/plugin-http-api.md)和 [OpenAPI 契约](docs/plugin-api.openapi.yaml)。
+
 ## 安全说明
 
 “只读”是降低风险的防护措施，不等同于绝对安全。接入真实数据前，建议同时落实以下措施：

@@ -69,6 +69,10 @@ Desktop.ini
 # Codex / agent local workspace metadata
 .agents/
 .codex/
+.openidea/
+.workbuddy/
+.zcode/
+/nul
 
 # Package manager transient files
 .npm/

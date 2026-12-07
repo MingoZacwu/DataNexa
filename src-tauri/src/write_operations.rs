@@ -255,6 +255,19 @@ impl WriteManager {
         request: WriteRequest,
         authentication_fingerprint: String,
     ) -> Result<WriteStatus, WriteError> {
+        self.submit_with_replay(app, token_id, request, authentication_fingerprint, None)
+            .await
+            .map(|(status, _)| status)
+    }
+
+    pub(crate) async fn submit_with_replay(
+        &self,
+        app: Arc<AppState>,
+        token_id: String,
+        request: WriteRequest,
+        authentication_fingerprint: String,
+        generation: Option<CancellationToken>,
+    ) -> Result<(WriteStatus, bool), WriteError> {
         let manager = self.clone();
         let token_id_for_log = token_id.clone();
         // Durable insertion and in-memory ownership must not be interrupted by
@@ -265,7 +278,7 @@ impl WriteManager {
             SUBMIT_ACCEPT_BUDGET,
             tauri::async_runtime::spawn(async move {
                 manager
-                    .submit_inner(app, token_id, request, authentication_fingerprint)
+                    .submit_inner(app, token_id, request, authentication_fingerprint, generation)
                     .await
             }),
         )
@@ -273,7 +286,7 @@ impl WriteManager {
         .map_err(|_| unknown_error("submit_timeout"))?
         .map_err(|_| error("internal_error"))?;
         match &submitted {
-            Ok(status) => crate::debug_log::info(
+            Ok((status, _)) => crate::debug_log::info(
                 "write",
                 format_args!(
                     "write request accepted (request_id={}, token_id={}, connection_id={}, operation={}, target={}.{}, status={:?})",
@@ -357,7 +370,8 @@ impl WriteManager {
         token_id: String,
         mut request: WriteRequest,
         authentication_fingerprint: String,
-    ) -> Result<WriteStatus, WriteError> {
+        generation: Option<CancellationToken>,
+    ) -> Result<(WriteStatus, bool), WriteError> {
         self.expire_pending().await;
         // Reject an incomplete request before it creates an approval record or
         // a revision. In particular, every write must explain itself: an empty
@@ -380,7 +394,10 @@ impl WriteManager {
         let transaction = timeout(CONTROL_TIMEOUT, app.config_transaction.read())
             .await
             .map_err(|_| error("configuration_busy"))?;
-        let server_cancellation = app.mcp_cancellation_token().await;
+        let server_cancellation = match generation {
+            Some(generation) => generation,
+            None => app.mcp_cancellation_token().await,
+        };
         if server_cancellation.is_cancelled() {
             return Err(error("write_cancelled"));
         }
@@ -388,19 +405,29 @@ impl WriteManager {
         // rotation is excluded by the configuration guard. Never retain this
         // fingerprint in the request record, approval DTO, or durable journal.
         let authentication_fingerprint = Zeroizing::new(authentication_fingerprint);
-        if !is_digest(&authentication_fingerprint) {
-            return Err(error("write_denied"));
-        }
-        let authentication_matches = timeout(
-            CONTROL_TIMEOUT,
-            app.access
-                .authentication_matches(&token_id, &authentication_fingerprint),
-        )
-        .await
-        .map_err(|_| error("authorization_unavailable"))?
-        .map_err(|_| error("authorization_unavailable"))?;
-        if !authentication_matches {
-            return Err(error("write_denied"));
+        if token_id.starts_with("plugin:") {
+            let current = app
+                .plugin_access
+                .get(&token_id)
+                .ok_or_else(|| error("write_denied"))?;
+            if !current.is_active() || current.revision.to_string() != *authentication_fingerprint {
+                return Err(error("write_denied"));
+            }
+        } else {
+            if !is_digest(&authentication_fingerprint) {
+                return Err(error("write_denied"));
+            }
+            let authentication_matches = timeout(
+                CONTROL_TIMEOUT,
+                app.access
+                    .authentication_matches(&token_id, &authentication_fingerprint),
+            )
+            .await
+            .map_err(|_| error("authorization_unavailable"))?
+            .map_err(|_| error("authorization_unavailable"))?;
+            if !authentication_matches {
+                return Err(error("write_denied"));
+            }
         }
         drop(authentication_fingerprint);
         let (connection, _, target) = timeout(
@@ -435,7 +462,7 @@ impl WriteManager {
                         record.status.request_id, record.status.status
                     ),
                 );
-                Ok(record.status.clone())
+                Ok((record.status.clone(), true))
             } else {
                 crate::debug_log::warn(
                     "write",
@@ -543,7 +570,7 @@ impl WriteManager {
         });
         // The caller waits for the decision separately; preparation continues in
         // the background so a slow preview never blocks the submission itself.
-        Ok(status)
+        Ok((status, false))
     }
 
     pub async fn get_status(&self, token_id: &str, id: &str) -> Result<WriteStatus, WriteError> {
@@ -1057,7 +1084,7 @@ impl WriteManager {
             .ok_or_else(|| error("write_not_found"))?;
         let _permits = tokio::select! {
             _ = cancellation.cancelled() => return Err(error("write_cancelled")),
-            result = timeout(CONTROL_TIMEOUT, crate::mcp::acquire_write_permits(app, &request.connection_id)) => {
+            result = timeout(CONTROL_TIMEOUT, crate::tool_execution::acquire_execution_permits(app, Some(&request.connection_id))) => {
                 result.map_err(|_| error("capacity_exceeded"))?.map_err(|_| error("capacity_exceeded"))?
             }
         };
@@ -1072,15 +1099,23 @@ impl WriteManager {
         if !self.inner.journal_healthy.load(Ordering::Acquire) {
             return Err(error("journal_error"));
         }
-        let tokens = timeout(CONTROL_TIMEOUT, app.access.list())
-            .await
-            .map_err(|_| error("authorization_unavailable"))?
-            .map_err(|_| error("authorization_unavailable"))?;
-        let token_name = tokens
-            .into_iter()
-            .find(|token| token.id == token_id && token.enabled)
-            .map(|token| token.name)
-            .ok_or_else(|| error("write_denied"))?;
+        let token_name = if token_id.starts_with("plugin:") {
+            let grant = app
+                .plugin_access
+                .get(&token_id)
+                .filter(|grant| grant.is_active())
+                .ok_or_else(|| error("write_denied"))?;
+            format!("{} / {}", grant.agent_name, grant.plugin_name)
+        } else {
+            timeout(CONTROL_TIMEOUT, app.access.list())
+                .await
+                .map_err(|_| error("authorization_unavailable"))?
+                .map_err(|_| error("authorization_unavailable"))?
+                .into_iter()
+                .find(|token| token.id == token_id && token.enabled)
+                .map(|token| token.name)
+                .ok_or_else(|| error("write_denied"))?
+        };
         let approval = ApprovalContext {
             connection_fingerprint: self.connection_fingerprint(&config)?,
             connection_name: config.name.clone(),
@@ -1336,7 +1371,7 @@ impl WriteManager {
     ) -> Result<
         (
             ConnectionConfig,
-            crate::mcp::ExecutionPermits,
+            crate::tool_execution::ExecutionPermits,
             tokio::sync::RwLockReadGuard<'a, ()>,
         ),
         WriteError,
@@ -1351,7 +1386,7 @@ impl WriteManager {
             .ok_or_else(|| error("write_not_found"))?;
         let permits = tokio::select! {
             _ = cancellation.cancelled() => return Err(error("write_cancelled")),
-            result = timeout(CONTROL_TIMEOUT, crate::mcp::acquire_write_permits(app, &prepared.request.connection_id)) => {
+            result = timeout(CONTROL_TIMEOUT, crate::tool_execution::acquire_execution_permits(app, Some(&prepared.request.connection_id))) => {
                 result.map_err(|_| error("capacity_exceeded"))?.map_err(|_| error("capacity_exceeded"))?
             }
         };
@@ -1861,7 +1896,8 @@ async fn authorize_connection(
         return Err(error("write_cancelled"));
     }
     let config = app.config.read().await;
-    if !config.server.require_token
+    let plugin = token_id.starts_with("plugin:");
+    if (!plugin && !config.server.require_token)
         || !config
             .tools
             .iter()
@@ -1878,11 +1914,22 @@ async fn authorize_connection(
     let connection = connection.clone();
     let language = config.settings.language.clone();
     drop(config);
-    let allowed = app
-        .access
-        .allows_write(token_id, &request.connection_id, request.operation.as_str())
-        .await
-        .map_err(|_| error("authorization_unavailable"))?;
+    let allowed = if plugin {
+        app.plugin_access.get(token_id).is_some_and(|grant| {
+            grant.is_active()
+                && !grant.denied_tools.iter().any(|tool| tool == SUBMIT_TOOL)
+                && !grant.denied_connections.contains(&request.connection_id)
+                && grant
+                    .write_grants
+                    .get(&request.connection_id)
+                    .is_some_and(|ops| ops.iter().any(|op| op == request.operation.as_str()))
+        })
+    } else {
+        app.access
+            .allows_write(token_id, &request.connection_id, request.operation.as_str())
+            .await
+            .map_err(|_| error("authorization_unavailable"))?
+    };
     if !allowed {
         return Err(error("write_denied"));
     }
@@ -2252,10 +2299,12 @@ mod write_flow_tests {
             db: DatabaseManager::default(),
             jdbc: JdbcManager::for_test(),
             writes,
-            execution_limits: crate::mcp::ExecutionLimits::default(),
+            execution_limits: crate::tool_execution::ExecutionLimits::default(),
             jdbc_lifecycle: tokio::sync::Mutex::new(()),
             mcp: tokio::sync::RwLock::new(crate::mcp::McpRuntime::default()),
             mcp_lifecycle: tokio::sync::Mutex::new(()),
+            plugin_access: crate::plugin_access::PluginAccess::default(),
+            plugin_listener: tokio::sync::Mutex::default(),
             mcp_cancellation: tokio::sync::RwLock::new(CancellationToken::new()),
             emergency_disabled: std::sync::atomic::AtomicBool::new(false),
         });

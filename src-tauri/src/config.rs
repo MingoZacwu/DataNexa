@@ -32,6 +32,8 @@ pub struct AppConfig {
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
+    #[serde(default)]
+    pub plugin_port: Option<u16>,
     pub require_token: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
@@ -287,6 +289,10 @@ impl AppConfig {
         if self.server.port == 0 {
             return Err(anyhow::anyhow!("MCP port must be between 1 and 65535"));
         }
+        let plugin_port = self.server.plugin_port();
+        anyhow::ensure!(plugin_port != 0, "Plugin port must be between 1 and 65535");
+        anyhow::ensure!(plugin_port != self.server.port, "MCP and plugin services must use different ports");
+        self.server.plugin_port = Some(plugin_port);
 
         self.normalize();
         self.settings.audit_retention_days =
@@ -311,9 +317,22 @@ impl Default for ServerConfig {
         Self {
             host: "127.0.0.1".to_string(),
             port: 17321,
+            plugin_port: Some(17432),
             require_token: true,
             token: None,
         }
+    }
+}
+
+impl ServerConfig {
+    pub fn plugin_port(&self) -> u16 {
+        const DEFAULT_PLUGIN_PORT: u16 = 17432;
+        // Older configurations did not reserve this port for plugins.
+        self.plugin_port.unwrap_or(if self.port == DEFAULT_PLUGIN_PORT {
+            DEFAULT_PLUGIN_PORT + 1
+        } else {
+            DEFAULT_PLUGIN_PORT
+        })
     }
 }
 

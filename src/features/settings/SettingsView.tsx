@@ -172,6 +172,7 @@ export function SettingsView({
   const [serverDraft, setServerDraft] = useState(server);
   const [settingsDraft, setSettingsDraft] = useState(settings);
   const [serverPortDraft, setServerPortDraft] = useState(String(server.port));
+  const [pluginPortDraft, setPluginPortDraft] = useState(String(server.plugin_port));
   const serverDraftDirty = useRef(false);
   const settingsDraftDirty = useRef(false);
   const [policyDialogOpen, setPolicyDialogOpen] = useState(false);
@@ -187,17 +188,40 @@ export function SettingsView({
   // build is never published on the changelog site, so it gets no changelog link.
   const isLocalBuild = !updaterEnabled || updateState.kind === "disabled";
 
+  function resetServerDraft() {
+    serverDraftDirty.current = false;
+    setServerDraft(server);
+    setServerPortDraft(String(server.port));
+    setPluginPortDraft(String(server.plugin_port));
+  }
+
+  async function saveListenPort(field: "port" | "plugin_port", value: string) {
+    const number = Number(value);
+    const port = value.trim() && Number.isInteger(number) ? Math.max(1, Math.min(65535, number)) : server[field];
+    if (port === server[field]) {
+      resetServerDraft();
+      return;
+    }
+    const next = { ...serverDraft, [field]: port };
+    (field === "port" ? setServerPortDraft : setPluginPortDraft)(String(port));
+    setServerDraft(next);
+    if (!await onSaveServer(next)) resetServerDraft();
+  }
+
   useEffect(() => {
     setServerDraft((current) => {
       if (!serverDraftDirty.current) return server;
       const saved = current.host === server.host
         && current.port === server.port
+        && current.plugin_port === server.plugin_port
         && current.require_token === server.require_token;
       if (saved) serverDraftDirty.current = false;
-      if (saved) setServerPortDraft(String(server.port));
       return saved ? server : current;
     });
-    if (!serverDraftDirty.current) setServerPortDraft(String(server.port));
+    if (!serverDraftDirty.current) {
+      setServerPortDraft(String(server.port));
+      setPluginPortDraft(String(server.plugin_port));
+    }
   }, [server]);
   useEffect(() => {
     setSettingsDraft((current) => {
@@ -287,40 +311,46 @@ export function SettingsView({
               <Field label={t.settings.listenHost}>
                 <input
                   value={serverDraft.host}
+                  disabled={busy}
                   onChange={(event) => {
                     serverDraftDirty.current = true;
                     setServerDraft({ ...serverDraft, host: event.target.value });
                   }}
                   onBlur={async (event) => {
-                    const saved = await onSaveServer({ ...serverDraft, host: event.currentTarget.value });
-                    if (!saved) {
-                      serverDraftDirty.current = false;
-                      setServerDraft(server);
-                      setServerPortDraft(String(server.port));
-                    }
+                    const host = event.currentTarget.value.trim().toLowerCase();
+                    if (host === server.host) return resetServerDraft();
+                    const next = { ...serverDraft, host };
+                    setServerDraft(next);
+                    if (!await onSaveServer(next)) resetServerDraft();
                   }}
                 />
               </Field>
-              <Field label={t.settings.port}>
+              <Field label={t.settings.mcpListenPort}>
                 <input
                   type="number"
+                  min={1}
+                  max={65535}
                   value={serverPortDraft}
+                  disabled={busy}
                   onChange={(event) => {
                     serverDraftDirty.current = true;
                     setServerPortDraft(event.target.value);
-                    setServerDraft({ ...serverDraft, port: Number(event.target.value) || 0 });
                   }}
-                  onBlur={async (event) => {
-                    const port = Math.max(1, Math.min(65535, Number(event.currentTarget.value) || server.port));
-                    setServerPortDraft(String(port));
-                    setServerDraft((current) => ({ ...current, port }));
-                    const saved = await onSaveServer({ ...serverDraft, port });
-                    if (!saved) {
-                      serverDraftDirty.current = false;
-                      setServerDraft(server);
-                      setServerPortDraft(String(server.port));
-                    }
+                  onBlur={(event) => void saveListenPort("port", event.currentTarget.value)}
+                />
+              </Field>
+              <Field label={t.settings.pluginListenPort}>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={pluginPortDraft}
+                  disabled={busy}
+                  onChange={(event) => {
+                    serverDraftDirty.current = true;
+                    setPluginPortDraft(event.target.value);
                   }}
+                  onBlur={(event) => void saveListenPort("plugin_port", event.currentTarget.value)}
                 />
               </Field>
               <div className="field">
@@ -333,7 +363,7 @@ export function SettingsView({
                   const next = { ...serverDraft, require_token: checked };
                   serverDraftDirty.current = true;
                   setServerDraft(next);
-                  void onSaveServer(next);
+                  void onSaveServer(next).then((saved) => { if (!saved) resetServerDraft(); });
                 }} />
               </div>
             </div>
@@ -592,8 +622,7 @@ export function SettingsView({
                       if (saved) {
                         setBearerWarningOpen(false);
                       } else {
-                        serverDraftDirty.current = false;
-                        setServerDraft(server);
+                        resetServerDraft();
                       }
                     }}
                   >

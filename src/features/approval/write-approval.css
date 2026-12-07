@@ -137,6 +137,40 @@
 /* Initial focus lands here instead of on the close button, so Enter cannot
    reject by accident. The region is not in the tab order, so no ring is needed. */
 .wa-body:focus { outline: none; }
+/* The plugin approval shares the native shell but has its own compact body. */
+.is-plugin-approval .wa-context { padding-top: 24px; }
+.is-plugin-approval .wa-heading { padding-left: 20px; }
+.is-plugin-approval .wa-heading h1 { line-height: 28px; }
+.is-plugin-approval .wa-body { overflow: hidden; }
+.is-plugin-approval .wa-identity-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.plugin-approval-version { margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-approval-illustration { display: block; width: 88px; height: 88px; margin: 0 auto 6px; flex: 0 0 auto; }
+.plugin-art-halo-lit { stop-color: color-mix(in srgb, var(--wa-accent) 21%, var(--wa-surface)); stop-opacity: .58; }
+.plugin-art-halo-fade { stop-color: var(--wa-accent); stop-opacity: .09; }
+.plugin-art-glass-lit { stop-color: color-mix(in srgb, var(--wa-surface) 83%, #fff); stop-opacity: .94; }
+.plugin-art-glass-soft { stop-color: var(--wa-accent-soft); stop-opacity: .8; }
+.plugin-art-glass-tint { stop-color: color-mix(in srgb, var(--wa-accent) 39%, var(--wa-accent-soft)); stop-opacity: .47; }
+.plugin-art-shape { stroke: var(--wa-accent); stroke-width: 1.5; filter: drop-shadow(0 2px 2px color-mix(in srgb, var(--wa-accent) 24%, transparent)); }
+.plugin-art-reflection { fill: none; stroke: #fff; stroke-width: 1; opacity: .7; }
+:root.dark .plugin-art-glass-lit { stop-color: color-mix(in srgb, var(--wa-surface) 60%, #9dbfff); }
+:root.dark .plugin-art-reflection { opacity: .37; }
+.plugin-art-wire, .plugin-art-line, .plugin-art-detail { fill: none; stroke: var(--wa-accent); stroke-width: 1.6; }
+.plugin-art-wire { opacity: .68; }
+.plugin-art-detail { opacity: .45; }
+.plugin-approval-request { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 4px; margin: 0 0 12px; }
+.plugin-approval-request strong, .plugin-approval-agent strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-approval-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-bottom: 16px; color: var(--muted); font-size: 12px; }
+.plugin-approval-agent svg { display: block; flex: 0 0 auto; }
+.plugin-approval-agent strong { color: var(--ink); font-weight: 600; }
+.plugin-approval-source { margin-left: 3px; }
+.plugin-approval-defaults { margin: 0; padding: 10px 12px; }
+.plugin-approval-defaults ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.plugin-approval-defaults li { display: flex; align-items: center; gap: 8px; }
+.plugin-approval-defaults li svg { display: block; flex: 0 0 auto; color: var(--wa-accent); }
+.is-plugin-approval .wa-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.plugin-approval-hint { margin: 0; font-size: 11px; }
+.is-plugin-approval .wa-actions { margin-left: auto; }
+
 .write-approval-window code { padding: 0; border: 0; background: none; color: inherit; font: 11px/1.6 "Cascadia Code", "Consolas", monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
 .wa-target { margin-bottom: 13px; }
 .wa-target > code { font-size: 13px; }

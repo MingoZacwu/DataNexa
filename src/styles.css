@@ -3800,6 +3800,18 @@ pre {
 .access-browser, .access-inspector { min-height: 0; padding: 0; overflow: hidden; }
 .access-browser { display: flex; flex-direction: column; }
 .access-token-list { flex: 1; overflow: auto; }
+.access-list-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 18px 16px 24px; color: var(--muted); font-size: 12px; text-align: center; }
+.access-list-empty svg { display: block; width: 208px; max-width: 100%; height: auto; }
+.access-list-empty p { margin: 0; }
+:root.dark .access-list-empty {
+  --access-art-glass-top: #527187;
+  --access-art-glass-mid: #70c6f2;
+  --access-art-glass-opacity: .32;
+  --access-art-glass-tail-opacity: .18;
+  --access-art-rim: #a4d8f7;
+  --access-art-detail: #fff;
+  color: color-mix(in srgb, var(--ink) 45%, var(--muted));
+}
 .access-token-row { position: relative; width: 100%; min-height: 65px; display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 10px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); color: inherit; background: transparent; text-align: left; }
 .access-token-row::before { content: ""; position: absolute; left: 0; width: 2px; height: 30px; border-radius: 0 2px 2px 0; background: var(--blue); opacity: 0; transform: scaleY(.4); transition: opacity 160ms ease, transform 160ms ease; }
 .access-token-row:hover, .access-token-row.selected { background: color-mix(in srgb, var(--blue) 6%, transparent); }
@@ -3816,17 +3828,27 @@ pre {
 .access-token-copy > span, .access-token-identity > div > span { min-width: 0; display: flex; align-items: center; gap: 7px; }
 .access-token-copy strong, .access-token-identity strong, .permission-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .access-token-copy code, .access-token-identity code, .permission-copy code { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.access-plugin-row .access-token-copy > .access-plugin-list-agent { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .access-inspector { display: flex; flex-direction: column; }
 .access-inspector-heading { flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 14px; padding: 16px; border-bottom: 1px solid var(--line); }
 .access-token-identity { min-width: 0; display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 11px; }
 .access-token-identity > div { min-width: 0; display: grid; gap: 5px; }
 .access-token-identity strong { font-size: 14px; }
 .access-primary-actions, .access-icon-actions { display: flex; align-items: center; gap: 7px; }
+.access-plugin-row .access-token-copy > span,
+.access-plugin-heading .access-token-identity > div > span { flex-wrap: wrap; row-gap: 4px; }
+.access-plugin-row .access-token-copy strong,
+.access-plugin-heading .access-token-identity strong { white-space: normal; overflow-wrap: anywhere; }
+.access-plugin-row .status-pill,
+.access-plugin-heading .status-pill { max-width: 100%; white-space: normal; }
 .access-icon-actions { grid-column: 1 / -1; }
 .access-token-meta { flex: 0 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 7px 16px; border-bottom: 1px solid var(--line); }
 .access-token-meta div { min-width: 0; padding: 10px 6px; }
 .access-token-meta dt { margin-bottom: 5px; color: var(--muted); font-size: 10px; font-weight: 700; }
 .access-token-meta dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
+.access-token-meta .access-plugin-agent { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+.access-token-meta .access-plugin-agent dt { font-size: 12px; }
+.access-token-meta .access-plugin-agent dd { font-size: 14px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 .access-permission-tabs { flex: 0 0 auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .access-permission-tabs button { min-height: 43px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-bottom: 2px solid transparent; color: var(--muted); background: transparent; font-weight: 700; }
 .access-permission-tabs button.active { color: var(--blue); border-bottom-color: var(--blue); background: color-mix(in srgb, var(--blue) 5%, transparent); }

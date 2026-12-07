@@ -8,6 +8,8 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "allow-get-app-snapshot",
+    "allow-list-plugin-grants",
+    "allow-update-plugin-grant",
     "allow-get-boot-status",
     "allow-reset-corrupt-config",
     "allow-open-config-directory",

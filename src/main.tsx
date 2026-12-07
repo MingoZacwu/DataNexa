@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WriteApprovalWindow } from "./features/approval/WriteApprovalWindow";
+import { PluginApprovalWindow } from "./features/approval/PluginApprovalWindow";
 import App from "./App";
 import { ConfigErrorPage } from "./features/errors/ConfigErrorPage";
 import { detectLocale, messages } from "./i18n";
@@ -16,8 +17,10 @@ import "./features/approval/write-approval.css";
 // previews are local demonstrations and never call approval commands.
 const nativeLabel = isTauri ? getCurrentWindow().label : null;
 const nativeApproval = nativeLabel === "write-approval";
-const approvalPreview = nativeLabel === "write-approval-preview" || (!isTauri && new URLSearchParams(window.location.search).get("write-approval-preview") === "1");
-const approvalWindow = nativeApproval || approvalPreview;
+const previewParams = !isTauri ? new URLSearchParams(window.location.search) : null;
+const approvalPreview = nativeLabel === "write-approval-preview" || previewParams?.get("write-approval-preview") === "1";
+const pluginApproval = nativeLabel === "plugin-approval";
+const approvalWindow = nativeApproval || approvalPreview || pluginApproval;
 if (approvalWindow) {
   document.documentElement.dataset.window = "write-approval";
   document.documentElement.dataset.approvalPreview = String(approvalPreview);
@@ -142,6 +145,6 @@ function Root() {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {approvalWindow ? <WriteApprovalWindow previewMode={approvalPreview} /> : <Root />}
+    {pluginApproval ? <PluginApprovalWindow /> : approvalWindow ? <WriteApprovalWindow previewMode={approvalPreview} /> : <Root />}
   </React.StrictMode>
 );

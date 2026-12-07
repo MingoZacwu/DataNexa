@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "plugin-approval",
+  "description": "Local plugin authorization decisions only",
+  "windows": ["plugin-approval"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-close",
+    "allow-get-plugin-approval",
+    "allow-ready-plugin-approval",
+    "allow-decide-plugin-approval",
+    "allow-drag-plugin-approval",
+    "allow-set-window-material-theme"
+  ]
+}

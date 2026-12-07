@@ -340,7 +340,7 @@ export function WriteApprovalWindow({ previewMode: preview }: { previewMode: boo
           </div>
         </div>
         <div className="wa-identity"><div className="wa-meta-label"><Database size={13} />{t.connection}</div><div className="wa-identity-name">{approval?.connection_name ?? "—"}</div></div>
-        <div className="wa-identity"><div className="wa-meta-label"><KeyRound size={13} />{t.token}</div><div className="wa-identity-name">{approval?.token_name ?? "—"}</div></div>
+        <div className="wa-identity"><div className="wa-meta-label"><KeyRound size={13} />{approval?.request.token_id?.startsWith("plugin:") ? (locale === "zh-CN" ? "插件" : "Plugin") : t.token}</div><div className="wa-identity-name">{approval?.token_name ?? "—"}</div></div>
         <div className="wa-brand"><img src={brandLogoUrl} alt="" /><span>DataNexa</span></div>
       </aside>
       <div className="wa-main">

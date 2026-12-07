@@ -4,7 +4,8 @@
       "capabilities": [
         "default",
         "write-approval",
-        "write-approval-preview"
+        "write-approval-preview",
+        "plugin-approval"
       ]
     }
   },

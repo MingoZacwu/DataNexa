@@ -3,6 +3,7 @@ export type DatabaseType = "sqlite" | "mysql" | "postgres" | "jdbc";
 export interface ServerConfig {
   host: string;
   port: number;
+  plugin_port: number;
   require_token: boolean;
   token?: string | null;
 }
@@ -96,7 +97,7 @@ export interface AuditEvent {
   row_count?: number | null;
   sql?: string | null;
   token_id?: string | null;
-  access_source: "token" | "unauthenticated" | "legacy" | "system";
+  access_source: "token" | "unauthenticated" | "legacy" | "system" | "plugin_api";
   token_name?: string | null;
   token_deleted: boolean;
   token_enabled: boolean;
@@ -131,6 +132,28 @@ export interface AccessTokenInfo {
   denied_tools: string[];
   write_grants: Array<{ connection_id: string; operation: WriteOperation }>;
 }
+
+export interface PluginGrant {
+  id: string;
+  agent_name: string;
+  plugin_name: string;
+  plugin_version: string;
+  agent_version: string | null;
+  expires_at: string;
+  status: "active" | "paused" | "expired" | "awaiting_activation";
+  denied_connections: string[];
+  denied_tools: string[];
+  logs_allowed: boolean;
+  write_grants: Record<string, WriteOperation[]>;
+}
+
+export type PluginGrantUpdate =
+  | { action: "delete" }
+  | { action: "rename"; name: string }
+  | { action: "set_connection"; connection_id: string; allowed: boolean }
+  | { action: "set_tool"; tool_name: string; allowed: boolean }
+  | { action: "set_logs"; allowed: boolean }
+  | { action: "set_write"; connection_id: string; operation: WriteOperation; allowed: boolean };
 
 export type WriteOperation = "insert" | "update" | "delete";
 export type WriteOperationStatus = "pending" | "rejected" | "expired" | "cancelled" | "executing" | "committing" | "committed" | "rolled_back" | "failed" | "unknown";

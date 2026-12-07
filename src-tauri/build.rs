@@ -5,6 +5,12 @@ fn main() {
     let attributes =
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "get_app_snapshot",
+            "get_plugin_approval",
+            "ready_plugin_approval",
+            "decide_plugin_approval",
+            "drag_plugin_approval",
+            "list_plugin_grants",
+            "update_plugin_grant",
             "get_boot_status",
             "reset_corrupt_config",
             "open_config_directory",

@@ -372,6 +372,10 @@
   letter-spacing: -.2px;
 }
 
+.write-section .write-plugin-grants-heading {
+  margin-top: 20px;
+}
+
 .write-section-head {
   display: flex;
   align-items: center;

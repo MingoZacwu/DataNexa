@@ -1,0 +1,923 @@
+openapi: 3.1.0
+info:
+  title: DataNexa Plugin HTTP API
+  version: 0.7.0-draft
+  x-runtime-revision: 1
+  description: >-
+    Proposed public wire contract for local Agent plugins. Reuse execution and authorization logic,
+    not MCP payloads or internal DTO serialization. All responses are non-cacheable.
+    The service-state probe is the only functional route when MCP is stopped or emergency disconnect is active.
+    Unexpected internal faults that make the service unavailable return a sanitized 503 with code unavailable.
+servers:
+  - url: 'http://127.0.0.1:{port}/plugin-api'
+    variables:
+      port:
+        default: '17432'
+        description: Default plugin listen port. Use the value in DataNexa Service Policy.
+security:
+  - PluginBearer: []
+paths:
+  /status:
+    get:
+      operationId: getServiceState
+      security: []
+      responses:
+        '200':
+          description: Minimal status. This response does not indicate authorization or database availability.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceStateResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /compatibility:
+    get:
+      operationId: getCompatibility
+      security: []
+      responses:
+        '200':
+          description: Supported API versions and features.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompatibilityResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/authorizations:
+    post:
+      operationId: requestAuthorization
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthorizationRequest' }
+      responses:
+        '202':
+          description: New or replayed authorization receipt. No credential is returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/authorizations/{id}/poll:
+    parameters: [{ $ref: '#/components/parameters/AuthorizationId' }]
+    post:
+      operationId: pollAuthorization
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/PollProof' }
+      responses:
+        '200':
+          description: Authorization state, including terminal state within the retention window.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/authorizations/{id}/exchange:
+    parameters: [{ $ref: '#/components/parameters/AuthorizationId' }]
+    post:
+      operationId: exchangeAuthorization
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/PollProof' }
+      responses:
+        '200':
+          description: Credential for the approved request; do not log or cache it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/authorizations/{id}/activate:
+    parameters: [{ $ref: '#/components/parameters/AuthorizationId' }]
+    post:
+      operationId: activateAuthorization
+      description: Send the credential being activated as Bearer. This is not an approval operation.
+      responses:
+        '200':
+          description: Active grant, including for a successful replay by the same credential.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivationResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/status:
+    get:
+      operationId: getGrantStatus
+      responses:
+        '200':
+          description: Current credential's grant status only; use GET /v1/tools for tool discovery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GrantStatusResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/tools:
+    get:
+      operationId: listAvailableTools
+      description: >-
+        Lists stable tool IDs that the authenticated plugin grant may expose to the Agent, not connection permissions.
+        The grant is derived only from the Bearer credential. No request body, query parameters or caller-selected IDs.
+        Eligibility uses current global tool switches, grant permissions and tool prerequisites; actual calls are authorized again.
+        Receipt lookup remains available if the grant and receipt-lookup permission are valid, even when no new writes are granted.
+      responses:
+        '200':
+          description: Available tool IDs. Returns an empty array when none are available.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolListResponse' }
+              examples:
+                available:
+                  value: { request_id: req_example, data: { tools: [datanexa_list_connections, datanexa_get_schema, datanexa_execute_readonly_sql] } }
+                empty:
+                  value: { request_id: req_example, data: { tools: [] } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/logs:
+    get:
+      operationId: listOwnLogs
+      parameters:
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { in: query, name: cursor, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Only safe events belonging to the authenticated grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogPageResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/connections:
+    get:
+      operationId: listConnections
+      x-mcp-tool: datanexa_list_connections
+      responses:
+        '200':
+          description: Visible connections and connection-level effective capabilities.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionsResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/schema:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    get:
+      operationId: getConnectionSchema
+      x-mcp-tool: datanexa_get_schema
+      responses:
+        '200':
+          description: Visible tables and views for the connection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TableListResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/tables/describe:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: describeTable
+      x-mcp-tool: datanexa_describe_table
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TableRequest' }
+      responses:
+        '200':
+          description: Column metadata without data values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ColumnListResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/rows/sample:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: sampleRows
+      x-mcp-tool: datanexa_sample_rows
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SampleRequest' }
+      responses:
+        '200':
+          description: HTTP query result projection, without SQL text added by the envelope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResultResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/queries:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: executeReadonlyQuery
+      x-mcp-tool: datanexa_execute_readonly_sql
+      requestBody: { $ref: '#/components/requestBodies/SqlQuery' }
+      responses: &query_responses
+        '200':
+          description: A query result, or a policy denial with result set to null and no SQL executed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResponse' }
+              examples:
+                emptyResult:
+                  value: { request_id: trace_demo, data: { policy: { allowed: true, reason: Query permitted. }, result: { columns: [item_id], rows: [], row_count: 0, truncated: false, truncation_reason: null, truncated_cells: [], returned_bytes: 0, elapsed_ms: 1 } } }
+                deniedByPolicy:
+                  value: { request_id: trace_demo, data: { policy: { allowed: false, reason: Statement not permitted. }, result: null } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/queries/explain:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: explainReadonlyQuery
+      description: Engine plan only; no execution of the input statement is enabled by this route.
+      x-mcp-tool: datanexa_explain_sql
+      requestBody: { $ref: '#/components/requestBodies/SqlQuery' }
+      responses: *query_responses
+  /v1/connections/{id}/queries/policy-check:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: checkConnectionPolicy
+      x-mcp-tool: datanexa_policy_check
+      requestBody: { $ref: '#/components/requestBodies/SqlQuery' }
+      responses:
+        '200':
+          description: Authorization-independent statement-policy decision within an authorized connection. Does not execute SQL.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/queries/policy-check:
+    post:
+      operationId: checkDialectPolicy
+      x-mcp-tool: datanexa_policy_check
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DialectPolicyRequest' }
+      responses:
+        '200':
+          description: In-memory policy decision; does not resolve or open a connection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/write-targets:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    get:
+      operationId: listWriteTargets
+      x-mcp-tool: datanexa_list_write_targets
+      parameters:
+        - { in: query, name: target_id, schema: { $ref: '#/components/schemas/Identifier' } }
+      responses:
+        '200':
+          description: Approved table list, or capability detail when target_id was supplied.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WriteTargetsResponse' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/writes:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: submitWrite
+      x-mcp-tool: datanexa_submit_write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WriteRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/WriteReceiptOk' }
+        '202':
+          description: Newly accepted; execution is not implied.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WriteReceiptResponse' }
+              example: { request_id: trace_demo, data: { request_id: write_demo, connection_id: demo_connection, operation: update, schema: demo, table: inventory_demo, status: pending, created_at: '2025-01-01T00:00:00Z', updated_at: '2025-01-01T00:00:00Z', expires_at: '2025-01-01T00:01:00Z', revision: 1, outcome_unknown: false } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/writes/{request_id}:
+    parameters: [{ $ref: '#/components/parameters/WriteRequestId' }]
+    get:
+      operationId: getWriteReceipt
+      x-mcp-tool: datanexa_get_write_status
+      parameters:
+        - { in: query, name: wait_ms, schema: { $ref: '#/components/schemas/WaitMs' } }
+      responses:
+        '200': { $ref: '#/components/responses/WriteReceiptOk' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+  /v1/connections/{id}/writes/status:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: findWriteReceipt
+      description: Read-only lookup after loss of the original receipt. POST keeps the idempotency key out of the URL.
+      x-mcp-tool: datanexa_get_write_status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WriteLookupRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/WriteReceiptOk' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
+components:
+  securitySchemes:
+    PluginBearer: { type: http, scheme: bearer, description: DataNexa plugin credential. MCP tokens are not accepted. }
+  parameters:
+    ConnectionId: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Identifier' } }
+    AuthorizationId: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Identifier' } }
+    WriteRequestId: { name: request_id, in: path, required: true, schema: { $ref: '#/components/schemas/Identifier' } }
+  requestBodies:
+    PollProof:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/PollProofRequest' } } }
+    SqlQuery:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/SqlRequest' } } }
+  responses:
+    InvalidRequest:
+      description: Malformed or invalid request fields.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { const: invalid_request } } } } } } }
+    Unauthorized:
+      description: Missing, invalid, or expired plugin credential. Deleting a grant invalidates its credential.
+      headers: { WWW-Authenticate: { schema: { type: string, const: Bearer } } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { const: invalid_credential } } } } } } }
+    Forbidden:
+      description: Disallowed local origin or host, denied capability, or missing write grant.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [transport_forbidden, permission_denied, write_denied] } } } } } } }
+    NotFound:
+      description: Missing or inaccessible resource, with no disclosure of ownership or existence.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { const: not_found } } } } } } }
+    Conflict:
+      description: State or same-key/different-intent conflict. An idempotency conflict is never a signal to retry with a new key.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [authorization_conflict, authorization_not_ready, authorization_already_activated, idempotency_conflict] } } } } } } }
+    Gone:
+      description: Known expired authorization or expired cursor. Unknown resource IDs return not_found instead.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [authorization_expired, cursor_expired] } } } } } } }
+    PayloadTooLarge:
+      description: Request exceeds its input limit.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { const: request_too_large } } } } } } }
+    UnsupportedMediaType:
+      description: Request must use application/json.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { const: unsupported_media_type } } } } } } }
+    Unprocessable:
+      description: Invalid operation data, unsupported profile or target, or a sanitized execution failure.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [unsupported_capability, invalid_write, operation_failed] } } } } } } }
+    RateLimited:
+      description: Back off per Retry-After; do not open a second approval request on approval_busy.
+      headers: { Retry-After: { required: true, schema: { type: integer, minimum: 1 } } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [rate_limited, approval_busy, pending_limit, capacity_exceeded] } } } } } } }
+    Unavailable:
+      description: Service is not ready, or a critical authorization, database, journal, or audit dependency is unavailable.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [mcp_starting, mcp_stopping, mcp_stopped, emergency, unavailable, audit_unavailable, journal_unavailable] } } } } } } }
+    Timeout:
+      description: Operation budget expired. Resolve any ambiguous submit by querying the same receipt or idempotency key.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse', properties: { error: { properties: { code: { enum: [operation_timeout, submit_timeout] } } } } } } }
+    WriteReceiptOk:
+      description: Existing receipt from a lookup or a same-intent repeat submission.
+      content: { application/json: { schema: { $ref: '#/components/schemas/WriteReceiptResponse' } } }
+  schemas:
+    Identifier: { type: string, minLength: 1, maxLength: 128 }
+    NonNegativeInteger: { type: integer, minimum: 0 }
+    Timestamp: { type: string, format: date-time }
+    Dialect: { type: string, enum: [sqlite, mysql, postgres, jdbc] }
+    Capability:
+      type: string
+      enum: [connections.list, schema.read, tables.describe, rows.sample, queries.read, queries.explain, policy.check, writes.targets, writes.submit, writes.status, diagnostics.logs.read]
+    ServiceState:
+      type: string
+      enum: [ready, mcp_starting, mcp_stopping, mcp_stopped, emergency, unavailable]
+    ServiceStateData:
+      type: object
+      additionalProperties: false
+      required: [service_state]
+      properties:
+        service_state: { $ref: '#/components/schemas/ServiceState' }
+    CompatibilityData:
+      type: object
+      additionalProperties: false
+      required: [supported_major_versions, revisions_by_major, protocol_features]
+      properties:
+        supported_major_versions: { type: array, uniqueItems: true, items: { type: integer, minimum: 1 } }
+        revisions_by_major: { type: object, propertyNames: { pattern: '^[1-9][0-9]*$' }, additionalProperties: { type: integer, minimum: 1 } }
+        protocol_features: { type: array, uniqueItems: true, items: { type: string, minLength: 1 } }
+    AuthorizationRequest:
+      type: object
+      additionalProperties: false
+      required: [agent_name, plugin_id, plugin_name, plugin_version, client_request_id, poll_challenge]
+      properties:
+        agent_name: { type: string, minLength: 1, maxLength: 80 }
+        agent_version: { type: string, minLength: 1, maxLength: 64 }
+        plugin_id: { type: string, minLength: 1, maxLength: 128 }
+        plugin_name: { type: string, minLength: 1, maxLength: 80 }
+        plugin_version: { type: string, minLength: 1, maxLength: 64 }
+        client_request_id: { $ref: '#/components/schemas/Identifier' }
+        poll_challenge: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', description: Unpadded base64url encoding of SHA-256 of the verifier string. }
+    PollProofRequest:
+      type: object
+      additionalProperties: false
+      required: [poll_verifier]
+      properties:
+        poll_verifier: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', writeOnly: true, description: Unpadded base64url encoding of 32 random bytes. }
+    AuthorizationData:
+      type: object
+      additionalProperties: false
+      required: [authorization_id, status, expires_at, poll_after_ms]
+      properties:
+        authorization_id: { $ref: '#/components/schemas/Identifier' }
+        status: { type: string, enum: [pending, approved, denied, expired, cancelled, activated] }
+        expires_at: { $ref: '#/components/schemas/Timestamp', description: Approval deadline before a decision; credential exchange deadline after approval. }
+        poll_after_ms: { $ref: '#/components/schemas/NonNegativeInteger', description: Delay before polling again; zero if no further polling is required. }
+    CredentialData:
+      type: object
+      additionalProperties: false
+      required: [grant_id, access_token, expires_at]
+      properties:
+        grant_id: { $ref: '#/components/schemas/Identifier' }
+        access_token: { type: string, minLength: 1, description: Secret delivered only to the approved requester. }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    ActivationData:
+      type: object
+      additionalProperties: false
+      required: [grant_id, status]
+      properties:
+        grant_id: { $ref: '#/components/schemas/Identifier' }
+        status: { const: active }
+    GrantStatusData:
+      type: object
+      additionalProperties: false
+      required: [grant_id, app_version, revision, expires_at]
+      properties:
+        grant_id: { $ref: '#/components/schemas/Identifier' }
+        app_version: { type: string }
+        revision: { type: integer, minimum: 1 }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    ToolId:
+      type: string
+      enum: [datanexa_list_connections, datanexa_get_schema, datanexa_describe_table, datanexa_sample_rows, datanexa_execute_readonly_sql, datanexa_explain_sql, datanexa_policy_check, datanexa_list_write_targets, datanexa_submit_write, datanexa_get_write_status]
+    ToolListData:
+      type: object
+      additionalProperties: false
+      required: [tools]
+      properties:
+        tools: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/ToolId' } }
+    LogEntry:
+      type: object
+      additionalProperties: false
+      required: [timestamp, request_id, operation, outcome, duration_ms]
+      properties:
+        timestamp: { $ref: '#/components/schemas/Timestamp' }
+        request_id: { $ref: '#/components/schemas/Identifier' }
+        operation: { $ref: '#/components/schemas/Capability' }
+        outcome: { type: string, enum: [allowed, denied, error, timeout] }
+        duration_ms: { $ref: '#/components/schemas/NonNegativeInteger' }
+        error_code: { $ref: '#/components/schemas/ErrorCode' }
+    LogPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LogEntry' } }
+        next_cursor: { type: [string, 'null'], minLength: 1, description: Null when there is no next page. }
+    ConnectionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, type, max_rows, query_timeout_ms, max_result_bytes, effective_capabilities]
+      properties:
+        id: { $ref: '#/components/schemas/Identifier' }
+        name: { type: string }
+        type: { $ref: '#/components/schemas/Dialect' }
+        max_rows: { type: integer, minimum: 1 }
+        query_timeout_ms: { type: integer, minimum: 1 }
+        max_result_bytes: { type: integer, minimum: 1 }
+        effective_capabilities: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/Capability' } }
+    TableSummary:
+      type: object
+      additionalProperties: false
+      required: [name, table_type]
+      properties:
+        name: { type: string }
+        table_type: { type: string }
+        schema: { type: string, description: Omitted when no schema/catalog is reported; never null. }
+    ColumnSummary:
+      type: object
+      additionalProperties: false
+      required: [name, data_type, nullable, primary_key]
+      properties:
+        name: { type: string }
+        data_type: { type: string }
+        nullable: { type: boolean }
+        primary_key: { type: boolean }
+    TableRequest:
+      type: object
+      additionalProperties: false
+      required: [table]
+      properties:
+        table: { type: string, minLength: 1 }
+        schema: { type: string, minLength: 1 }
+    SampleRequest:
+      type: object
+      additionalProperties: false
+      required: [table]
+      properties:
+        table: { type: string, minLength: 1 }
+        schema: { type: string, minLength: 1 }
+        limit: { type: integer, minimum: 1, maximum: 5000 }
+    SqlRequest:
+      type: object
+      additionalProperties: false
+      required: [sql]
+      properties:
+        sql: { type: string, minLength: 1 }
+    DialectPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [sql, kind]
+      properties:
+        sql: { type: string, minLength: 1 }
+        kind: { type: string, enum: [sqlite, mysql, postgres, postgresql, jdbc] }
+        max_rows: { type: integer, minimum: 1, maximum: 5000, default: 500 }
+    TruncatedCell:
+      type: object
+      additionalProperties: false
+      required: [row_index, column, original_length, returned_length]
+      properties:
+        row_index: { $ref: '#/components/schemas/NonNegativeInteger', description: Zero-based index in rows. }
+        column: { type: string }
+        original_length: { $ref: '#/components/schemas/NonNegativeInteger' }
+        returned_length: { $ref: '#/components/schemas/NonNegativeInteger' }
+      description: Lengths use bytes for binary values or UTF-16 code units for JDBC text LOBs.
+    QueryResult:
+      type: object
+      additionalProperties: false
+      required: [columns, rows, row_count, truncated, truncation_reason, truncated_cells, returned_bytes, elapsed_ms]
+      properties:
+        columns: { type: array, items: { type: string } }
+        rows:
+          type: array
+          items: { type: object, additionalProperties: true }
+          description: JSON objects keyed by column label. Authorized database values may be any JSON value, including null. No protocol metadata is injected into rows.
+        row_count: { $ref: '#/components/schemas/NonNegativeInteger', description: Number of entries in rows. }
+        truncated: { type: boolean }
+        truncation_reason: { enum: [row_limit, result_size, cell_size, other, null] }
+        truncated_cells: { type: array, items: { $ref: '#/components/schemas/TruncatedCell' } }
+        returned_bytes: { $ref: '#/components/schemas/NonNegativeInteger', description: Data result byte count tracked by the shared executor; not the HTTP body length. }
+        elapsed_ms: { $ref: '#/components/schemas/NonNegativeInteger' }
+      allOf:
+        - if: { properties: { truncated: { const: false } } }
+          then: { properties: { truncation_reason: { type: 'null' }, truncated_cells: { maxItems: 0 } } }
+          else: { properties: { truncation_reason: { type: string } } }
+    QueryPolicy:
+      type: object
+      additionalProperties: false
+      required: [allowed, reason]
+      properties:
+        allowed: { type: boolean }
+        reason: { type: string, description: Safe public message. Not a SQL fragment or internal rule trace. }
+    QueryData:
+      type: object
+      additionalProperties: false
+      required: [policy, result]
+      properties:
+        policy: { $ref: '#/components/schemas/QueryPolicy' }
+        result:
+          oneOf: [{ $ref: '#/components/schemas/QueryResult' }, { type: 'null' }]
+      allOf:
+        - if: { properties: { policy: { properties: { allowed: { const: false } } } } }
+          then: { properties: { result: { type: 'null' } } }
+          else: { properties: { result: { type: object } } }
+    WriteOperation: { type: string, enum: [insert, update, delete] }
+    WriteValue:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties: { type: { const: 'null' } }
+        - type: object
+          additionalProperties: false
+          required: [type, value]
+          properties: { type: { const: boolean }, value: { type: boolean } }
+        - type: object
+          additionalProperties: false
+          required: [type, value]
+          properties: { type: { const: number }, value: { type: string, minLength: 1, description: Numeric literal validated by the selected column type. } }
+        - type: object
+          additionalProperties: false
+          required: [type, value]
+          properties: { type: { const: text }, value: { type: string } }
+    IdempotencyKey: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' }
+    WaitMs: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+    WriteRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, idempotency_key, reason]
+      properties:
+        operation: { $ref: '#/components/schemas/WriteOperation' }
+        target_id: { $ref: '#/components/schemas/Identifier' }
+        schema: { type: string, minLength: 1 }
+        table: { type: string, minLength: 1 }
+        values: { type: object, additionalProperties: { $ref: '#/components/schemas/WriteValue' } }
+        primary_key: { type: object, minProperties: 1, additionalProperties: { $ref: '#/components/schemas/WriteValue' } }
+        idempotency_key: { $ref: '#/components/schemas/IdempotencyKey', writeOnly: true }
+        reason: { type: string, minLength: 1, maxLength: 1024, pattern: '\S' }
+      dependentRequired: { schema: [table], table: [schema] }
+      anyOf: [{ required: [target_id] }, { required: [schema, table] }]
+      allOf:
+        - if: { properties: { operation: { const: insert } } }
+          then: { required: [values], not: { required: [primary_key] } }
+        - if: { properties: { operation: { const: update } } }
+          then: { required: [values, primary_key], properties: { values: { minProperties: 1 } } }
+        - if: { properties: { operation: { const: delete } } }
+          then: { required: [primary_key], not: { required: [values] } }
+    WriteLookupRequest:
+      type: object
+      additionalProperties: false
+      required: [idempotency_key]
+      properties:
+        idempotency_key: { $ref: '#/components/schemas/IdempotencyKey', writeOnly: true }
+        wait_ms: { $ref: '#/components/schemas/WaitMs' }
+    WriteTargetSummary:
+      type: object
+      additionalProperties: false
+      required: [target_id, schema, table]
+      properties:
+        target_id: { $ref: '#/components/schemas/Identifier' }
+        schema: { type: string }
+        table: { type: string }
+    UnresolvedWriteTarget:
+      type: object
+      additionalProperties: false
+      required: [schema, table, reason_code]
+      properties:
+        schema: { type: string }
+        table: { type: string }
+        reason_code: { $ref: '#/components/schemas/SafeDetailCode' }
+    SafeDetailCode:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,63}$'
+      description: Safe public diagnostic hint; clients ignore unrecognized hints. Not an HTTP error or a receipt reason code.
+    WriteColumn:
+      type: object
+      additionalProperties: false
+      required: [name, data_type, nullable, primary_key, generated, auto_increment, has_default, insertable, updatable]
+      properties:
+        name: { type: string }
+        data_type: { type: string }
+        nullable: { type: boolean }
+        primary_key: { type: boolean }
+        generated: { type: boolean }
+        auto_increment: { type: boolean }
+        has_default: { type: boolean }
+        insertable: { type: boolean }
+        updatable: { type: boolean }
+    WriteTargets:
+      type: object
+      additionalProperties: false
+      required: [connection_id, operations, targets, unresolved, requires_approval]
+      properties:
+        connection_id: { $ref: '#/components/schemas/Identifier' }
+        operations: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/WriteOperation' } }
+        targets: { type: array, items: { $ref: '#/components/schemas/WriteTargetSummary' } }
+        unresolved: { type: array, items: { $ref: '#/components/schemas/UnresolvedWriteTarget' } }
+        requires_approval: { const: true }
+    WriteTargetDetail:
+      type: object
+      additionalProperties: false
+      required: [connection_id, capability]
+      properties:
+        connection_id: { $ref: '#/components/schemas/Identifier' }
+        capability:
+          type: object
+          additionalProperties: false
+          required: [target, columns, warnings]
+          properties:
+            target:
+              type: object
+              additionalProperties: false
+              required: [target_id, schema, table, operations]
+              properties:
+                target_id: { $ref: '#/components/schemas/Identifier' }
+                schema: { type: string }
+                table: { type: string }
+                operations: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/WriteOperation' } }
+                reason_code: { $ref: '#/components/schemas/SafeDetailCode' }
+            columns: { type: array, items: { $ref: '#/components/schemas/WriteColumn' } }
+            warnings: { type: array, items: { $ref: '#/components/schemas/SafeDetailCode' } }
+    WriteReceipt:
+      type: object
+      additionalProperties: false
+      required: [request_id, connection_id, operation, schema, table, status, created_at, updated_at, expires_at, revision, outcome_unknown]
+      properties:
+        request_id: { $ref: '#/components/schemas/Identifier', description: Write receipt ID, not the enclosing HTTP trace ID. }
+        connection_id: { $ref: '#/components/schemas/Identifier' }
+        operation: { $ref: '#/components/schemas/WriteOperation' }
+        schema: { type: string }
+        table: { type: string }
+        status: { type: string, enum: [pending, executing, committing, committed, rejected, expired, cancelled, rolled_back, failed, unknown] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp', description: Deadline for the native approval, not the journal retention time. }
+        revision: { type: integer, minimum: 1 }
+        outcome_unknown: { type: boolean }
+        affected_rows: { $ref: '#/components/schemas/NonNegativeInteger', description: Omitted if not known; never null. }
+        error_code: { $ref: '#/components/schemas/WriteReasonCode', description: Omitted if not applicable; never null. }
+      allOf:
+        - if: { properties: { status: { const: unknown } } }
+          then: { properties: { outcome_unknown: { const: true } } }
+          else: { properties: { outcome_unknown: { const: false } } }
+    WriteReasonCode:
+      type: string
+      enum: [write_rejected, write_expired, write_cancelled, permission_changed, configuration_changed, target_changed, execution_failed, journal_unavailable, outcome_unknown]
+    ErrorCode:
+      type: string
+      enum: [invalid_request, invalid_credential, transport_forbidden, permission_denied, write_denied, not_found, authorization_conflict, authorization_not_ready, authorization_already_activated, idempotency_conflict, authorization_expired, cursor_expired, request_too_large, unsupported_media_type, unsupported_capability, invalid_write, operation_failed, rate_limited, approval_busy, pending_limit, capacity_exceeded, mcp_starting, mcp_stopping, mcp_stopped, emergency, unavailable, audit_unavailable, journal_unavailable, operation_timeout, submit_timeout]
+    PublicError:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        message: { type: string, description: Safe human-readable message. Do not branch on message text. }
+        retryable: { type: boolean, description: A retry still must respect authorization, backoff, operation state and idempotency. }
+        outcome_unknown: { type: boolean, description: Present only for an ambiguous write admission. }
+        next_action: { type: string, const: query_write_status }
+      dependentRequired: { outcome_unknown: [next_action], next_action: [outcome_unknown] }
+      allOf:
+        - if: { required: [outcome_unknown] }
+          then: { properties: { outcome_unknown: { const: true }, retryable: { const: false } } }
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, error]
+      properties:
+        request_id: { $ref: '#/components/schemas/Identifier' }
+        error: { $ref: '#/components/schemas/PublicError' }
+    SuccessEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: '#/components/schemas/Identifier' }
+    ServiceStateResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/ServiceStateData' } } }]
+      unevaluatedProperties: false
+    CompatibilityResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/CompatibilityData' } } }]
+      unevaluatedProperties: false
+    AuthorizationResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/AuthorizationData' } } }]
+      unevaluatedProperties: false
+    CredentialResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/CredentialData' } } }]
+      unevaluatedProperties: false
+    ActivationResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/ActivationData' } } }]
+      unevaluatedProperties: false
+    GrantStatusResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/GrantStatusData' } } }]
+      unevaluatedProperties: false
+    ToolListResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/ToolListData' } } }]
+      unevaluatedProperties: false
+    LogPageResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/LogPage' } } }]
+      unevaluatedProperties: false
+    ConnectionsResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { type: object, additionalProperties: false, required: [connections], properties: { connections: { type: array, items: { $ref: '#/components/schemas/ConnectionSummary' } } } } } }]
+      unevaluatedProperties: false
+    TableListResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { type: object, additionalProperties: false, required: [schema], properties: { schema: { type: array, items: { $ref: '#/components/schemas/TableSummary' } } } } } }]
+      unevaluatedProperties: false
+    ColumnListResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { type: object, additionalProperties: false, required: [columns], properties: { columns: { type: array, items: { $ref: '#/components/schemas/ColumnSummary' } } } } } }]
+      unevaluatedProperties: false
+    QueryResultResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/QueryResult' } } }]
+      unevaluatedProperties: false
+    QueryResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/QueryData' } } }]
+      unevaluatedProperties: false
+    PolicyResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { type: object, additionalProperties: false, required: [policy], properties: { policy: { $ref: '#/components/schemas/QueryPolicy' } } } } }]
+      unevaluatedProperties: false
+    WriteTargetsResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { oneOf: [{ $ref: '#/components/schemas/WriteTargets' }, { $ref: '#/components/schemas/WriteTargetDetail' }] } } }]
+      unevaluatedProperties: false
+    WriteReceiptResponse:
+      allOf: [{ $ref: '#/components/schemas/SuccessEnvelope' }, { properties: { data: { $ref: '#/components/schemas/WriteReceipt' } } }]
+      unevaluatedProperties: false

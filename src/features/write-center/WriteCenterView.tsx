@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
-import { AlertTriangle, Check, ChevronDown, Database, KeyRound, PenLine, Plus, RefreshCw, Search, ShieldCheck, Table2, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Database, KeyRound, PenLine, Plug, Plus, RefreshCw, Search, ShieldCheck, Table2, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMessage, type Locale } from "../../i18n";
 import { api, isTauri } from "../../lib/tauri";
@@ -8,6 +8,7 @@ import type { AppSnapshot, ConnectionConfig, WriteGrantInput, WriteOperation, Wr
 import { pickerFailureKind, pickerFailureTitle, writeErrorText, writeMessages, writeReasonDetail, writeToolsEnabled } from "../../write-i18n";
 import { DATABASE_LOGOS } from "../../app/assets";
 import { IconTooltip, StatusPill, SwitchField } from "../../components/ui";
+import { pluginMessages, usePluginGrants } from "../access/plugin-grants";
 import "./write-center.css";
 
 type Grants = Record<string, Record<WriteOperation, boolean>>;
@@ -132,6 +133,9 @@ export function WriteCenterView({ locale, snapshot, drafts, onDraftsChange, sele
   }, []);
 
   const authenticationReady = snapshot.config.server.require_token;
+  const plugins = usePluginGrants();
+  const pt = pluginMessages(locale);
+  const activePlugins = plugins.grants?.filter((grant) => grant.status === "active");
   const jdbc = selected?.type === "jdbc";
   const pendingApprovals = snapshot.pending_write_approvals;
   const draftSource = selected;
@@ -237,19 +241,6 @@ export function WriteCenterView({ locale, snapshot, drafts, onDraftsChange, sele
       const message = writeErrorText(error);
       setApprovalError(message.includes("no_pending_approval") ? t.noPendingApproval : message);
     }
-  }
-
-  if (!authenticationReady) {
-    return (
-      <section className="panel access-prerequisite">
-        <span className="access-prerequisite-icon"><ShieldCheck size={28} /></span>
-        <h2>{t.authenticationRequired}</h2>
-        <p>{t.authenticationRequiredText}</p>
-        <button type="button" className="button primary" onClick={onOpenAccess}>
-          <KeyRound size={16} />{t.enableAuthentication}
-        </button>
-      </section>
-    );
   }
 
   return (
@@ -406,7 +397,7 @@ export function WriteCenterView({ locale, snapshot, drafts, onDraftsChange, sele
 
                     <section className="write-section">
                       <h3>{t.grantsSection}</h3>
-                      {snapshot.access_tokens.length === 0
+                      {!authenticationReady ? <button type="button" className="button ghost" onClick={onOpenAccess}>{t.enableAuthentication}</button> : snapshot.access_tokens.length === 0
                         ? <p className="field-note">{t.noTokens}</p>
                         : (
                           <div className="write-token-list">
@@ -442,6 +433,25 @@ export function WriteCenterView({ locale, snapshot, drafts, onDraftsChange, sele
                             })}
                           </div>
                         )}
+                      <h3 className="write-plugin-grants-heading">{pt.title}</h3>
+                      {!activePlugins ? (plugins.loadFailed
+                        ? <p className="field-note" role="alert">{pt.loadFailed} <button type="button" className="write-inline-link" onClick={() => void plugins.refresh()}>{pt.retry}</button></p>
+                        : <p className="field-note" role="status">{pt.loading}</p>)
+                        : activePlugins.length === 0 ? <p className="field-note">{pt.empty}</p> : null}
+                      {!!activePlugins?.length && <div className="write-token-list">
+                        {activePlugins.map((plugin) => {
+                          const operations = plugin.write_grants[selected.id] ?? [];
+                          return <div className="write-token" key={plugin.id}>
+                            <span className="write-token-name"><Plug size={15} /><strong>{plugin.plugin_name} · {plugin.agent_name}</strong></span>
+                            <TokenGrants operations={OPERATIONS} labels={t.operationNames} onLabel={t.grantOn} offLabel={t.grantOff}
+                              grant={{ insert: operations.includes("insert"), update: operations.includes("update"), delete: operations.includes("delete") }}
+                              tokenName={`${plugin.plugin_name} · ${plugin.agent_name}`}
+                              blocked={!selected.enabled || plugin.denied_connections.includes(selected.id) || plugin.denied_tools.includes("datanexa_submit_write")}
+                              onToggle={(operation, allowed) => void plugins.update(plugin.id, { action: "set_write", connection_id: selected.id, operation, allowed })} />
+                          </div>;
+                        })}
+                      </div>}
+                      {plugins.writeFailed && <p className="field-note" role="alert">{pt.failed}</p>}
                     </section>
 
                     {draft.error && (

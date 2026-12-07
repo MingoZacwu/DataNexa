@@ -130,6 +130,10 @@ pnpm run build
 
 > DataNexa can only produce a native application for the current build platform. To create Windows, macOS, and Linux versions, build separately on each corresponding operating system.
 
+## Local Plugin API
+
+Native Agent plugins can use the loopback HTTP API without speaking MCP. See the [OpenAPI contract](plugin-api.openapi.yaml) and [deployment and integration guide](plugin-http-api.md).
+
 ## Security
 
 "Read-only" is a risk-reduction measure, not a guarantee of absolute security. Before connecting real data, we recommend taking the following precautions:

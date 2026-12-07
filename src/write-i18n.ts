@@ -29,8 +29,8 @@ const zhCN = {
   collapseTables: "收起",
   removeTable: "移除",
   noTables: "未选择表，所有写入都会被拒绝。",
-  grantsSection: "令牌授权",
-  noTokens: "暂无访问令牌。",
+  grantsSection: "MCP 令牌授权",
+  noTokens: "暂无 MCP 访问令牌。",
   tokenBlocked: "该令牌被禁止访问此连接或提交工具。",
   grantOn: "已开启",
   grantOff: "已关闭",
@@ -182,8 +182,8 @@ const en: WriteMessages = {
   collapseTables: "Show less",
   removeTable: "Remove",
   noTables: "No tables selected; every write is denied.",
-  grantsSection: "Token permissions",
-  noTokens: "No access tokens yet.",
+  grantsSection: "MCP token authorization",
+  noTokens: "No MCP access tokens yet.",
   tokenBlocked: "This token is denied this connection or the submit tool.",
   grantOn: "Allowed",
   grantOff: "Not allowed",
@@ -322,8 +322,10 @@ export function writeToolIntro(locale: Locale, name: string): string | undefined
   return undefined;
 }
 
+export const WRITE_TOOL_NAMES = ["datanexa_submit_write", "datanexa_get_write_status", "datanexa_list_write_targets"] as const;
+
 export function isWriteTool(name: string) {
-  return name === "datanexa_submit_write" || name === "datanexa_get_write_status" || name === "datanexa_list_write_targets";
+  return WRITE_TOOL_NAMES.some((tool) => tool === name);
 }
 
 /** Any write tool can carry the group toggle; the backend applies it to all three. */

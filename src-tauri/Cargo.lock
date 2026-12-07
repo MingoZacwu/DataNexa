@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "datanexa"
-version = "0.9.0-beta"
+version = "0.9.1-alpha"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1033,6 +1033,7 @@ dependencies = [
  "chrono",
  "flate2",
  "futures-util",
+ "http-body-util",
  "keyring",
  "minisign-verify",
  "regex",

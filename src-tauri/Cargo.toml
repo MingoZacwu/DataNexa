@@ -1,6 +1,6 @@
 [package]
 name = "datanexa"
-version = "0.9.0-beta"
+version = "0.9.1-alpha"
 description = "Local readonly MCP database gateway"
 authors = ["Zachary Wu"]
 edition = "2021"
@@ -24,6 +24,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 flate2 = "1"
+http-body-util = "0.1"
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "linux-native-sync-persistent", "crypto-rust"] }
 minisign-verify = "0.2"
 regex = "1.11"

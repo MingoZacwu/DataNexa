@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use tauri::Emitter;
-use tokio::sync::{oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -23,13 +22,17 @@ use crate::config::{
     is_tool_enabled, ConnectionConfig, DbKind, ServerConfig, ToolConfig, MCP_TOOL_NAMES,
     WRITE_STATUS_TOOL, WRITE_SUBMIT_TOOL, WRITE_TARGETS_TOOL,
 };
+use crate::db::{ColumnInfo, QueryResult, TableInfo};
 use crate::i18n::{backend_text, BackendText};
+use crate::policy::PolicyCheckResult;
 use crate::state::AppState;
+use crate::tool_execution::{acquire_execution_permits, ExecutionFailure};
 use crate::write_operations::{WriteOperationStatus, WriteStatus};
 
 #[derive(Default)]
 pub struct McpRuntime {
     pub running: bool,
+    pub(crate) transition: Option<&'static str>,
     pub started_at: Option<DateTime<Utc>>,
     pub bound_endpoint: Option<String>,
     pub shutdown: Option<oneshot::Sender<()>>,
@@ -62,126 +65,71 @@ struct McpToolCallResult {
     denied: bool,
 }
 
+pub(crate) struct ReadConnection {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) kind: DbKind,
+    enabled: bool,
+    pub(crate) max_rows: u32,
+    pub(crate) query_timeout_ms: u64,
+    pub(crate) max_result_bytes: usize,
+}
+
+impl From<&ConnectionConfig> for ReadConnection {
+    fn from(connection: &ConnectionConfig) -> Self {
+        Self {
+            id: connection.id.clone(),
+            name: connection.name.clone(),
+            kind: connection.kind.clone(),
+            enabled: connection.enabled,
+            max_rows: connection.max_rows,
+            query_timeout_ms: connection.query_timeout_ms,
+            max_result_bytes: connection.max_result_bytes,
+        }
+    }
+}
+
+pub(crate) enum ReadToolOutput {
+    Connections(Vec<ReadConnection>),
+    Schema(Vec<TableInfo>),
+    Columns(Vec<ColumnInfo>),
+    SampleRows(QueryResult),
+    ReadonlySql(PolicyCheckResult, Option<QueryResult>),
+    ExplainSql(PolicyCheckResult, Option<QueryResult>),
+    PolicyCheck(PolicyCheckResult),
+    Unsupported {
+        tool: &'static str,
+        connection_id: String,
+        reason: &'static str,
+    },
+}
+
+pub(crate) struct ReadToolOutcome {
+    pub(crate) output: ReadToolOutput,
+    denied: bool,
+}
+
 #[derive(Clone)]
 struct McpHttpState {
     app: Arc<AppState>,
     rate_limit: Arc<Mutex<ToolRateLimit>>,
 }
 
-type ConnectionConcurrency = Arc<Mutex<HashMap<String, (u32, Arc<Semaphore>)>>>;
-
-pub struct ExecutionLimits {
-    tool_concurrency: Arc<Semaphore>,
-    connection_concurrency: ConnectionConcurrency,
-}
-
-impl Default for ExecutionLimits {
-    fn default() -> Self {
-        Self {
-            tool_concurrency: Arc::new(Semaphore::new(TOOL_CONCURRENCY_LIMIT)),
-            connection_concurrency: Arc::new(Mutex::new(HashMap::new())),
+fn execution_rpc_error(error: ExecutionFailure) -> (i32, String) {
+    let (code, message) = match error {
+        ExecutionFailure::GlobalTimeout => (-32000, "tools/call concurrency limit exceeded"),
+        ExecutionFailure::GlobalClosed => (-32603, "MCP concurrency controller is unavailable"),
+        ExecutionFailure::ConnectionReconfiguring => {
+            (-32000, "connection concurrency configuration is changing")
         }
-    }
-}
-
-pub struct ExecutionPermits {
-    _global: OwnedSemaphorePermit,
-    _connection: Option<OwnedSemaphorePermit>,
-}
-
-impl ExecutionLimits {
-    async fn acquire(
-        &self,
-        connection: Option<(String, u32)>,
-    ) -> Result<ExecutionPermits, (i32, String)> {
-        let global = tokio::time::timeout(
-            TOOL_CONCURRENCY_WAIT,
-            self.tool_concurrency.clone().acquire_owned(),
-        )
-        .await
-        .map_err(|_| (-32000, "tools/call concurrency limit exceeded".to_string()))?
-        .map_err(|_| {
-            (
-                -32603,
-                "MCP concurrency controller is unavailable".to_string(),
-            )
-        })?;
-        let connection = if let Some((connection_id, max_connections)) = connection {
-            let max_connections = max_connections.clamp(1, 3);
-            let semaphore = {
-                let mut limits = self.connection_concurrency.lock().await;
-                let entry = limits.entry(connection_id).or_insert_with(|| {
-                    (
-                        max_connections,
-                        Arc::new(Semaphore::new(max_connections as usize)),
-                    )
-                });
-                // Never replace an in-use semaphore: existing reads and writes
-                // must continue sharing the same execution budget.
-                if entry.0 != max_connections {
-                    if entry.1.available_permits() != entry.0 as usize
-                        || Arc::strong_count(&entry.1) != 1
-                    {
-                        return Err((
-                            -32000,
-                            "connection concurrency configuration is changing".to_string(),
-                        ));
-                    }
-                    *entry = (
-                        max_connections,
-                        Arc::new(Semaphore::new(max_connections as usize)),
-                    );
-                }
-                entry.1.clone()
-            };
-            Some(
-                tokio::time::timeout(TOOL_CONCURRENCY_WAIT, semaphore.acquire_owned())
-                    .await
-                    .map_err(|_| (-32000, "connection concurrency limit exceeded".to_string()))?
-                    .map_err(|_| {
-                        (
-                            -32603,
-                            "connection concurrency controller is unavailable".to_string(),
-                        )
-                    })?,
-            )
-        } else {
-            None
-        };
-        Ok(ExecutionPermits {
-            _global: global,
-            _connection: connection,
-        })
-    }
-}
-
-async fn acquire_execution_permits(
-    app: &Arc<AppState>,
-    connection_id: Option<&str>,
-) -> Result<ExecutionPermits, (i32, String)> {
-    let connection = if let Some(connection_id) = connection_id {
-        app.config
-            .read()
-            .await
-            .connections
-            .iter()
-            .find(|connection| connection.id == connection_id)
-            .map(|connection| (connection.id.clone(), connection.max_connections))
-    } else {
-        None
+        ExecutionFailure::ConnectionTimeout => (-32000, "connection concurrency limit exceeded"),
+        ExecutionFailure::ConnectionClosed => {
+            (-32603, "connection concurrency controller is unavailable")
+        }
     };
-    app.execution_limits.acquire(connection).await
+    (code, message.to_string())
 }
 
-pub async fn acquire_write_permits(
-    app: &Arc<AppState>,
-    connection_id: &str,
-) -> Result<ExecutionPermits, (i32, String)> {
-    acquire_execution_permits(app, Some(connection_id)).await
-}
-
-const TOOL_CONCURRENCY_LIMIT: usize = 8;
-const TOOL_CONCURRENCY_WAIT: Duration = Duration::from_secs(2);
 /// Upper bound for a `datanexa_get_write_status` long-poll. It stays well
 /// below common MCP client timeouts, so the tool call always returns; the
 /// caller can poll again if the request is still pending.
@@ -267,9 +215,14 @@ pub async fn start(app: Arc<AppState>) -> anyhow::Result<ServerStatus> {
             .map_err(|error| anyhow::anyhow!("Access control storage is unavailable: {error}"))?;
     }
     let _lifecycle = app.mcp_lifecycle.lock().await;
+    if !app.mcp.read().await.running {
+        app.mcp.write().await.transition = Some("mcp_starting");
+    }
     let result = start_locked(app.clone()).await;
+    let mut runtime = app.mcp.write().await;
+    runtime.transition = None;
     if result.is_ok() {
-        app.mcp.write().await.startup_error = None;
+        runtime.startup_error = None;
     }
     result
 }
@@ -296,12 +249,12 @@ async fn activate_listener(
     config: &ServerConfig,
     listener: tokio::net::TcpListener,
 ) -> anyhow::Result<ServerStatus> {
-    app.reset_mcp_cancellation().await;
     let local_addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let router = mcp_router(app.clone());
 
     let mut runtime = app.mcp.write().await;
+    app.renew_mcp_cancellation().await;
     runtime.generation = runtime.generation.wrapping_add(1);
     let generation = runtime.generation;
     let cleanup_app = app.clone();
@@ -320,6 +273,7 @@ async fn activate_listener(
         }
         let mut runtime = cleanup_app.mcp.write().await;
         if runtime.generation == generation {
+            cleanup_app.mcp_cancellation.read().await.cancel();
             runtime.running = false;
             runtime.started_at = None;
             runtime.bound_endpoint = None;
@@ -328,6 +282,7 @@ async fn activate_listener(
     });
 
     runtime.running = true;
+    runtime.transition = None;
     runtime.started_at = Some(Utc::now());
     runtime.bound_endpoint = Some(format!("http://{}:{}/mcp", config.host, local_addr.port()));
     runtime.shutdown = Some(shutdown_tx);
@@ -356,8 +311,6 @@ fn mcp_router(app: Arc<AppState>) -> Router {
 pub async fn stop(app: Arc<AppState>) -> ServerStatus {
     let _lifecycle = app.mcp_lifecycle.lock().await;
     stop_locked(&app).await;
-    app.emergency_disabled
-        .store(false, std::sync::atomic::Ordering::Release);
     // Keep the stopped generation cancelled until a listener is activated.
     app.mcp.write().await.startup_error = None;
     status(&app).await
@@ -365,8 +318,8 @@ pub async fn stop(app: Arc<AppState>) -> ServerStatus {
 
 async fn stop_locked(app: &Arc<AppState>) {
     crate::debug_log::info("mcp", format_args!("MCP server stopping"));
+    app.mcp.write().await.transition = Some("mcp_stopping");
     app.close_database_sessions().await;
-    let config = app.config.read().await.server.clone();
     let mut runtime = app.mcp.write().await;
     runtime.generation = runtime.generation.wrapping_add(1);
     if let Some(shutdown) = runtime.shutdown.take() {
@@ -386,7 +339,7 @@ async fn stop_locked(app: &Arc<AppState>) {
             let _ = task.await;
         }
     }
-    let _ = config;
+    app.mcp.write().await.transition = None;
 }
 
 pub async fn reconfigure(
@@ -394,7 +347,6 @@ pub async fn reconfigure(
     mut server: ServerConfig,
 ) -> anyhow::Result<ServerStatus> {
     let _lifecycle = app.mcp_lifecycle.lock().await;
-    app.writes.invalidate_all().await?;
     let old_config = app.config.read().await.server.clone();
     server.host = server.host.trim().to_ascii_lowercase();
     server.token = old_config.token.clone();
@@ -404,10 +356,22 @@ pub async fn reconfigure(
     validation_candidate.normalize_and_validate()?;
     server = validation_candidate.server.clone();
 
-    let running = app.mcp.read().await.running;
     let address_changed = old_config.host != server.host || old_config.port != server.port;
+    let mcp_changed = address_changed || old_config.require_token != server.require_token;
+    let plugin_listener = if old_config.plugin_port() != server.plugin_port() {
+        Some(crate::plugin_api::prepare(server.plugin_port()).await?)
+    } else {
+        None
+    };
+    if mcp_changed {
+        app.writes.invalidate_all().await?;
+    }
+    let running = app.mcp.read().await.running;
     if !running || !address_changed {
-        persist_server_config(&app, server.clone()).await?;
+        persist_server_config(&app, server, mcp_changed).await?;
+        if let Some(listener) = plugin_listener {
+            crate::plugin_api::apply(&app, listener).await;
+        }
         return Ok(status(&app).await);
     }
 
@@ -439,7 +403,7 @@ pub async fn reconfigure(
         Err(error) => return Err(error.into()),
     };
 
-    if let Err(save_error) = persist_server_config(&app, server.clone()).await {
+    if let Err(save_error) = persist_server_config(&app, server.clone(), true).await {
         drop(candidate_listener);
         if stopped_for_overlap {
             let rollback_address = format!("{}:{}", old_config.host, old_config.port);
@@ -459,12 +423,18 @@ pub async fn reconfigure(
     if !stopped_for_overlap {
         stop_locked(&app).await;
     }
-    activate_listener(app.clone(), &server, candidate_listener).await
+    let status = activate_listener(app.clone(), &server, candidate_listener).await;
+    if let Some(listener) = plugin_listener {
+        crate::plugin_api::apply(&app, listener).await;
+    }
+    status
 }
 
-async fn persist_server_config(app: &Arc<AppState>, server: ServerConfig) -> anyhow::Result<()> {
+async fn persist_server_config(app: &Arc<AppState>, server: ServerConfig, mcp_changed: bool) -> anyhow::Result<()> {
     let _transaction = app.config_transaction.write().await;
-    app.writes.invalidate_all().await?;
+    if mcp_changed {
+        app.writes.invalidate_all().await?;
+    }
     let mut candidate = app.config.read().await.clone();
     candidate.server = server;
     candidate.normalize_and_validate()?;
@@ -838,7 +808,7 @@ async fn handle_active_tool_call(
     let permits = tokio::select! {
         biased;
         _ = cancellation.cancelled() => None,
-        result = acquire_permits => Some(result?),
+        result = acquire_permits => Some(result.map_err(execution_rpc_error)?),
     };
     let call_result = call_tool_audited(state.app.clone(), actor, params, cancellation).await;
     drop(permits);
@@ -1428,7 +1398,9 @@ async fn process_write_tool_call(
     }
 }
 
-fn emit_mcp_tool_call_completed(app: &Arc<AppState>, failed: bool) {
+/// Emits the UI activity event for any tool call, whether it arrives over MCP
+/// or the local plugin HTTP API, so the Overview pulse reflects both channels.
+pub(crate) fn emit_mcp_tool_call_completed(app: &Arc<AppState>, failed: bool) {
     let Some(app_handle) = &app.app_handle else {
         return;
     };
@@ -1720,7 +1692,7 @@ async fn list_write_targets(
             "This token cannot access the requested connection.",
         ));
     }
-    let _permits = acquire_write_permits(&state.app, &args.connection_id)
+    let _permits = acquire_execution_permits(&state.app, Some(&args.connection_id))
         .await
         .map_err(|_| {
             crate::write_catalog::failure(
@@ -2126,7 +2098,26 @@ async fn call_tool_audited(
     params: Value,
     cancellation: CancellationToken,
 ) -> anyhow::Result<McpToolCallResult> {
+    let text = text_for_app(&app).await;
+    let ReadToolOutcome { output, denied } =
+        call_read_tool_audited(app, actor, params, cancellation).await?;
+    encode_mcp_read_result(output, denied, &text)
+}
+
+pub(crate) async fn call_read_tool_audited(
+    app: Arc<AppState>,
+    actor: AuditActor,
+    params: Value,
+    cancellation: CancellationToken,
+) -> anyhow::Result<ReadToolOutcome> {
     let _config_transaction = app.config_transaction.read().await;
+    if actor.source == "plugin_api" {
+        let current = actor.token_id.as_deref().and_then(|id| app.plugin_access.get(id));
+        let revision = actor.authentication_fingerprint.as_deref().and_then(|value| value.parse::<u64>().ok());
+        if !current.is_some_and(|grant| grant.is_active() && Some(grant.revision) == revision) {
+            return Err(anyhow::anyhow!("Plugin authorization changed"));
+        }
+    }
     let started = Instant::now();
     let name = params
         .get("name")
@@ -2151,12 +2142,15 @@ async fn call_tool_audited(
     } else {
         false
     };
-    let result = call_tool(app.clone(), actor.clone(), params, &cancellation).await;
+    let plugin_actor = actor.source == "plugin_api";
+    let result = call_read_tool(app.clone(), actor.clone(), params, &cancellation).await;
     // The query is finished. Circuit-breaker revocation takes the exclusive
     // configuration barrier, so do not retain its read guard while evaluating.
     drop(_config_transaction);
     let redact_errors = app.config.read().await.settings.audit_redact_sql_literals;
-    let breaker_token_id = actor.token_id.clone();
+    let breaker_token_id = (actor.source == "token")
+        .then(|| actor.token_id.clone())
+        .flatten();
     if let Err(error) = &result {
         let retention_days = audit_retention_days(&app).await;
         let denied = error.to_string().contains("disabled in DataNexa")
@@ -2176,7 +2170,7 @@ async fn call_tool_audited(
         // Non-denied failures point at real backend problems (connectivity,
         // SQL errors, sidecar faults) that users report without console
         // access, so mirror them into the debug log with timing context.
-        if !matches!(status, AuditStatus::Denied) {
+        if !plugin_actor && !matches!(status, AuditStatus::Denied) {
             crate::debug_log::error(
                 "mcp_tool",
                 format_args!(
@@ -2231,6 +2225,9 @@ async fn call_tool_audited(
         }
     }
     result.map_err(|error| {
+        if plugin_actor {
+            return error;
+        }
         let summary = database_error_summary(&error, redact_errors);
         if is_jdbc {
             anyhow::anyhow!(text.jdbc_error(&summary))
@@ -2275,12 +2272,25 @@ async fn run_cancellable<T>(
     }
 }
 
+#[cfg(test)]
 async fn call_tool(
     app: Arc<AppState>,
     actor: AuditActor,
     params: Value,
     cancellation: &CancellationToken,
 ) -> anyhow::Result<McpToolCallResult> {
+    let text = text_for_app(&app).await;
+    let ReadToolOutcome { output, denied } =
+        call_read_tool(app, actor, params, cancellation).await?;
+    encode_mcp_read_result(output, denied, &text)
+}
+
+async fn call_read_tool(
+    app: Arc<AppState>,
+    actor: AuditActor,
+    params: Value,
+    cancellation: &CancellationToken,
+) -> anyhow::Result<ReadToolOutcome> {
     if cancellation.is_cancelled() {
         return Err(anyhow::anyhow!(
             "MCP request cancelled; database session closed"
@@ -2314,9 +2324,42 @@ async fn call_tool(
     }
     let retention_days = audit_retention_days(&app).await;
     let text = text_for_app(&app).await;
-    let mut denied = false;
+    execute_read_tool(app, actor, name, args, cancellation, retention_days, &text).await
+}
 
-    let payload = match name.as_str() {
+fn encode_mcp_read_result(
+    output: ReadToolOutput,
+    denied: bool,
+    text: &BackendText,
+) -> anyhow::Result<McpToolCallResult> {
+    let payload = encode_read_output(output, text);
+
+    Ok(McpToolCallResult {
+        response: json!({
+            "content": [
+                {
+                    "type": "text",
+                    "text": serde_json::to_string_pretty(&payload)?
+                }
+            ],
+            "structuredContent": payload,
+            "isError": false
+        }),
+        denied,
+    })
+}
+
+async fn execute_read_tool(
+    app: Arc<AppState>,
+    actor: AuditActor,
+    name: String,
+    args: Value,
+    cancellation: &CancellationToken,
+    retention_days: u32,
+    text: &BackendText,
+) -> anyhow::Result<ReadToolOutcome> {
+    let mut denied = false;
+    let output = match name.as_str() {
         "datanexa_list_connections" => {
             let connections = {
                 let config = app.config.read().await;
@@ -2324,18 +2367,13 @@ async fn call_tool(
                     .connections
                     .iter()
                     .filter(|connection| connection.enabled)
-                    .map(|connection| public_connection(connection, &text))
-                    .collect::<Vec<Value>>()
+                    .map(ReadConnection::from)
+                    .collect::<Vec<_>>()
             };
             let connections = if actor.token_id.is_some() {
                 connections
                     .into_iter()
-                    .filter(|connection| {
-                        connection
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .is_some_and(|id| actor.allows_connection(id))
-                    })
+                    .filter(|connection| actor.allows_connection(&connection.id))
                     .collect()
             } else {
                 connections
@@ -2354,7 +2392,7 @@ async fn call_tool(
                     retention_days,
                 )
                 .await?;
-            json!({ "connections": connections })
+            ReadToolOutput::Connections(connections)
         }
         "datanexa_get_schema" => {
             let connection_id = required_string(&args, "connection_id")?;
@@ -2363,7 +2401,7 @@ async fn call_tool(
                 Ok(if connection.kind == DbKind::Jdbc {
                     app.jdbc.list_schema(&connection, &app.vault).await?
                 } else {
-                    app.db.list_schema(&connection, &app.vault, &text).await?
+                    app.db.list_schema(&connection, &app.vault, text).await?
                 })
             })
             .await?;
@@ -2381,7 +2419,7 @@ async fn call_tool(
                     retention_days,
                 )
                 .await?;
-            json!({ "schema": schema })
+            ReadToolOutput::Schema(schema)
         }
         "datanexa_describe_table" => {
             let connection_id = required_string(&args, "connection_id")?;
@@ -2395,7 +2433,7 @@ async fn call_tool(
                         .await?
                 } else {
                     app.db
-                        .describe_table(&connection, &app.vault, schema.as_deref(), &table, &text)
+                        .describe_table(&connection, &app.vault, schema.as_deref(), &table, text)
                         .await?
                 })
             })
@@ -2414,7 +2452,7 @@ async fn call_tool(
                     retention_days,
                 )
                 .await?;
-            json!({ "columns": columns })
+            ReadToolOutput::Columns(columns)
         }
         "datanexa_sample_rows" => {
             let connection_id = required_string(&args, "connection_id")?;
@@ -2442,11 +2480,11 @@ async fn call_tool(
                     )
                     .await?;
                 denied = true;
-                json!(unsupported_tool(
-                    "datanexa_sample_rows",
-                    &connection_id,
+                ReadToolOutput::Unsupported {
+                    tool: "datanexa_sample_rows",
+                    connection_id,
                     reason,
-                ))
+                }
             } else {
                 let result = run_cancellable(
                     cancellation,
@@ -2456,7 +2494,7 @@ async fn call_tool(
                         schema.as_deref(),
                         &table,
                         limit,
-                        &text,
+                        text,
                     ),
                 )
                 .await?;
@@ -2478,7 +2516,7 @@ async fn call_tool(
                         retention_days,
                     )
                     .await?;
-                json!(result)
+                ReadToolOutput::SampleRows(result)
             }
         }
         "datanexa_execute_readonly_sql" => {
@@ -2488,11 +2526,11 @@ async fn call_tool(
             let (policy, result) = run_cancellable(cancellation, async {
                 Ok(if connection.kind == DbKind::Jdbc {
                     app.jdbc
-                        .execute_readonly(&connection, &app.vault, &sql, &text)
+                        .execute_readonly(&connection, &app.vault, &sql, text)
                         .await?
                 } else {
                     app.db
-                        .execute_readonly(&connection, &app.vault, &sql, &text)
+                        .execute_readonly(&connection, &app.vault, &sql, text)
                         .await?
                 })
             })
@@ -2513,7 +2551,7 @@ async fn call_tool(
                         retention_days,
                     )
                     .await?;
-                json!({ "policy": policy, "result": null })
+                ReadToolOutput::ReadonlySql(policy, None)
             } else {
                 let result = result.ok_or_else(|| anyhow::anyhow!("missing query result"))?;
                 app.audit
@@ -2534,7 +2572,7 @@ async fn call_tool(
                         retention_days,
                     )
                     .await?;
-                json!({ "policy": policy, "result": result })
+                ReadToolOutput::ReadonlySql(policy, Some(result))
             }
         }
         "datanexa_explain_sql" => {
@@ -2558,15 +2596,15 @@ async fn call_tool(
                     )
                     .await?;
                 denied = true;
-                json!(unsupported_tool(
-                    "datanexa_explain_sql",
-                    &connection_id,
+                ReadToolOutput::Unsupported {
+                    tool: "datanexa_explain_sql",
+                    connection_id,
                     reason,
-                ))
+                }
             } else {
                 let (policy, result) = run_cancellable(
                     cancellation,
-                    app.db.explain_sql(&connection, &app.vault, &sql, &text),
+                    app.db.explain_sql(&connection, &app.vault, &sql, text),
                 )
                 .await?;
                 if !policy.allowed {
@@ -2585,7 +2623,7 @@ async fn call_tool(
                             retention_days,
                         )
                         .await?;
-                    json!({ "policy": policy, "result": null })
+                    ReadToolOutput::ExplainSql(policy, None)
                 } else {
                     let result = result.ok_or_else(|| anyhow::anyhow!("missing query result"))?;
                     app.audit
@@ -2606,7 +2644,7 @@ async fn call_tool(
                             retention_days,
                         )
                         .await?;
-                    json!({ "policy": policy, "result": result })
+                    ReadToolOutput::ExplainSql(policy, Some(result))
                 }
             }
         }
@@ -2627,7 +2665,7 @@ async fn call_tool(
                 let connection = connection(app.clone(), connection_id).await?;
                 (connection.kind, connection.max_rows)
             };
-            let policy = crate::policy::PolicyEngine::check_with_text(&kind, &sql, max_rows, &text);
+            let policy = crate::policy::PolicyEngine::check_with_text(&kind, &sql, max_rows, text);
             denied = !policy.allowed;
             app.audit
                 .record_with_actor(
@@ -2647,24 +2685,37 @@ async fn call_tool(
                     retention_days,
                 )
                 .await?;
-            json!({ "policy": policy })
+            ReadToolOutput::PolicyCheck(policy)
         }
         _ => return Err(anyhow::anyhow!("unknown DataNexa tool: {name}")),
     };
 
-    Ok(McpToolCallResult {
-        response: json!({
-            "content": [
-                {
-                    "type": "text",
-                    "text": serde_json::to_string_pretty(&payload)?
-                }
-            ],
-            "structuredContent": payload,
-            "isError": false
-        }),
-        denied,
-    })
+    Ok(ReadToolOutcome { output, denied })
+}
+
+fn encode_read_output(output: ReadToolOutput, text: &BackendText) -> Value {
+    match output {
+        ReadToolOutput::Connections(connections) => {
+            let connections: Vec<_> = connections
+                .iter()
+                .map(|connection| public_connection(connection, text))
+                .collect();
+            json!({ "connections": connections })
+        }
+        ReadToolOutput::Schema(schema) => json!({ "schema": schema }),
+        ReadToolOutput::Columns(columns) => json!({ "columns": columns }),
+        ReadToolOutput::SampleRows(result) => json!(result),
+        ReadToolOutput::ReadonlySql(policy, result)
+        | ReadToolOutput::ExplainSql(policy, result) => {
+            json!({ "policy": policy, "result": result })
+        }
+        ReadToolOutput::PolicyCheck(policy) => json!({ "policy": policy }),
+        ReadToolOutput::Unsupported {
+            tool,
+            connection_id,
+            reason,
+        } => unsupported_tool(tool, &connection_id, reason),
+    }
 }
 
 async fn audit_retention_days(app: &Arc<AppState>) -> u32 {
@@ -2714,7 +2765,7 @@ async fn connection(app: Arc<AppState>, connection_id: String) -> anyhow::Result
     Ok(connection)
 }
 
-fn public_connection(connection: &ConnectionConfig, text: &BackendText) -> Value {
+fn public_connection(connection: &ReadConnection, text: &BackendText) -> Value {
     json!({
         "id": connection.id,
         "name": connection.name,
@@ -2840,6 +2891,7 @@ mod tests {
     use crate::config::{AppConfig, ConfigStore};
     use crate::db::DatabaseManager;
     use crate::state::AppState;
+    use crate::tool_execution::ExecutionLimits;
     use crate::vault::CredentialVault;
 
     async fn test_state(root: &Path, port: u16, audit_path: &Path) -> Arc<AppState> {
@@ -2870,6 +2922,8 @@ mod tests {
             jdbc_lifecycle: tokio::sync::Mutex::new(()),
             mcp: tokio::sync::RwLock::new(McpRuntime::default()),
             mcp_lifecycle: tokio::sync::Mutex::new(()),
+            plugin_access: crate::plugin_access::PluginAccess::default(),
+            plugin_listener: tokio::sync::Mutex::default(),
             mcp_cancellation: tokio::sync::RwLock::new(tokio_util::sync::CancellationToken::new()),
             emergency_disabled: std::sync::atomic::AtomicBool::new(false),
         })
@@ -2897,6 +2951,8 @@ mod tests {
             jdbc_lifecycle: tokio::sync::Mutex::new(()),
             mcp: tokio::sync::RwLock::new(McpRuntime::default()),
             mcp_lifecycle: tokio::sync::Mutex::new(()),
+            plugin_access: crate::plugin_access::PluginAccess::default(),
+            plugin_listener: tokio::sync::Mutex::default(),
             mcp_cancellation: tokio::sync::RwLock::new(tokio_util::sync::CancellationToken::new()),
             emergency_disabled: std::sync::atomic::AtomicBool::new(false),
         })

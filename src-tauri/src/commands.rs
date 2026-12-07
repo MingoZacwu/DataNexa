@@ -814,12 +814,13 @@ pub async fn save_server_config(
     // once the new configuration actually took effect.
     let host = server.host.clone();
     let port = server.port;
+    let plugin_port = server.plugin_port();
     mcp::reconfigure(state.inner().clone(), server)
         .await
         .map_err(to_client_error)?;
     crate::debug_log::info(
         "settings",
-        format_args!("server configuration saved (host={host}, port={port})"),
+        format_args!("server configuration saved (host={host}, mcp_port={port}, plugin_port={plugin_port})"),
     );
 
     snapshot(state.inner()).await.map_err(to_client_error)
@@ -2140,6 +2141,17 @@ async fn snapshot(state: &Arc<AppState>) -> anyhow::Result<AppSnapshot> {
     };
     let audit_tokens = state.access.list_audit_info().await?;
     for event in &mut audit_events {
+        if event.access_source == "plugin_api" {
+            // Resolve the stored grant ID to its current name, including for older events.
+            if let Some(grant) = event.token_id.as_deref().and_then(|id| state.plugin_access.get(id)) {
+                event.token_name = Some(format!("{} / {}", grant.agent_name, grant.plugin_name));
+                event.token_enabled = grant.is_active();
+            } else if state.plugin_access.is_available() && event.token_id.is_some() {
+                event.token_deleted = true;
+                event.token_enabled = false;
+            }
+            continue;
+        }
         if let Some(info) = event
             .token_id
             .as_ref()
