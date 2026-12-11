@@ -1,33 +1,31 @@
-# DataNexa v0.8.3
+# DataNexa v0.9.0
 
-[中文发布说明](https://github.com/MingoZacwu/DataNexa/blob/v0.8.3/RELEASE_NOTES.md)
+[中文发布说明](https://github.com/MingoZacwu/DataNexa/blob/v0.9.0/RELEASE_NOTES.md)
 
 ## Highlights
 
-- MCP can now start automatically with DataNexa, with a new background-running tip explaining that the service can continue after the window is closed.
-- Added optional GitHub download acceleration for users with unreliable connections when checking for updates or downloading the app and Java runtime.
-- Added a Help & Feedback page with direct links to the online manual and GitHub issue reporting.
+- Added restricted writes (preview) for SQLite, MySQL, and PostgreSQL. You can now allow agents to submit write requests through DataNexa when needed.
+- Added recovery mode. If the configuration file fails to load, DataNexa opens a recovery screen instead of quitting. From there, you can open the configuration folder or back up and reset the configuration.
 
 ## Added
 
-### Automatic MCP Startup and Background Running
+### Restricted Writes (Preview)
 
-- Added a setting to start the MCP server whenever DataNexa launches. When “Launch DataNexa at login” is enabled, the MCP server starts automatically as well.
-- After the MCP server starts for the first time, the Overview page shows a one-time tip explaining that DataNexa can keep running in the background after the window closes, with a shortcut to enable launch at login.
+- Insert one row into an authorized table, or update or delete one row by its full primary key. Existing SQL tools and JDBC connections remain read-only.
+- Use the Restricted Writes page to select connections and tables that allow writes, and grant insert, update, or delete permissions to access tokens. DataNexa prompts you to approve each write request.
+- Submitting a write through MCP returns a receipt immediately. The Audit page shows approval and execution results.
+- Restricted writes are off by default and require explicit permission at several levels. Existing read-only protections are unchanged.
 
-### GitHub Download Acceleration
+### Recovery Mode
 
-- Added an optional GH-Proxy setting for app update checks, installer downloads, and managed Java runtime downloads.
-- If an accelerated request fails, DataNexa automatically retries directly with GitHub. App installers and Java runtimes remain subject to signature or SHA-256 verification.
+- DataNexa enters recovery mode automatically if it cannot read or parse its configuration file. Fix the file and restart, or choose “Back up and reset” to restore the default configuration.
 
-### Help & Feedback
+## Changes and Improvements
 
-- Added a Help & Feedback page in the sidebar, with links to the online manual and GitHub issue reporting.
-- Localized the macOS menu bar and added an entry to open the help documentation.
-
-## Changes and Fixes
-
-- Fixed update settings switches affecting the state of other switches. Each switch now controls only its own setting.
+- Updated the layout of the dialog for adding or editing database connections.
+- Selecting a common JDBC driver fills in a URL template without replacing a URL you entered. The driver class can be detected automatically or set manually.
+- The connection editor shows whether a password is saved. You can choose to clear it the next time you save.
+- Valid PostgreSQL read-only queries using `LATERAL … WITH ORDINALITY` are no longer blocked by the SQL policy.
 
 ## Feedback
 

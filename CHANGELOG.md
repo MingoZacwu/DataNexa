@@ -11,68 +11,66 @@
   · 每节里用 `### 中文` 与 `### English` 分出两个语言段，这两行本身不会显示在官网上；
   · 正文标题从 `####` 起（比语言标签深一级），列表、代码块、链接、加粗均支持；
     官网会按该版本最浅的标题自适应层级，写成 `###` 同样能正常显示；
+  · 正文固定使用「版本亮点」「新增功能」「调整与改进」，英文对应 `Highlights`、`Added`、
+    `Changes and Improvements`；「新增功能」和「调整与改进」无内容时省略；
   · 尚未发布的版本写成 `## [Unreleased]`，官网会跳过它。
 
 这里写什么，官网就显示什么，不再做任何自动删减。
 发版时若尚未补上对应小节，官网会先用 GitHub Release 正文兜底，并在 CI 中给出提醒。
 -->
 
-## [0.8.3] - 2026-10-30
+## 0.9.0
 
 ### 中文
 
 #### 版本亮点
 
-- MCP 服务现在可在启动 DataNexa 时自动运行，并新增后台运行提示，方便了解关闭窗口后服务仍可继续运行。
-- 新增可选的 GitHub 下载加速，帮助网络连接不稳定的用户检查更新、下载应用安装包和 Java 运行时。
-- 新增“帮助与反馈”页面，可直接打开在线使用手册或前往 GitHub 提交问题与建议。
+- SQLite、MySQL 和 PostgreSQL 新增受控写入(预览版)。允许用户在有需要的时候让 Agent 可以通过 DataNexa 进行受控的写入动作。
+- 新增恢复模式。配置文件无法加载时，DataNexa 不再直接退出，可从恢复页面打开配置目录，或备份后重置。
 
 #### 新增功能
 
-##### MCP 自动启动与后台运行
+##### 受控写入（预览版）
 
-- 新增“启动 DataNexa 时自动开启 MCP 服务”设置。启用后，每次启动应用都会自动启动 MCP 服务；开启“登录时启动 DataNexa”后，MCP 服务也会始终随应用自动启动。
-- 首次启动 MCP 服务后，概览页会提示 DataNexa 可以在关闭窗口后继续于后台运行，并提供开启开机自启动的快捷操作。提示只显示一次。
+- 支持向已授权的表插入单行，或按完整主键更新、删除单行。原有 SQL 工具和 JDBC 连接仍然只读。
+- 在“受控写入”页面设置可写的连接和表，并为访问令牌授予插入、更新或删除权限。每次写入请求都会通过弹窗提示用户进行审批。
+- 通过 MCP 提交写入请求后会立即收到回执。审批和执行结果可在审计页面查看。
+- 此功能默认关闭，并受到多层权限管控。不会影响到 DataNexa 的只读保护效果。
 
-##### GitHub 下载加速
+##### 恢复模式
 
-- 设置中新增可选的 GH-Proxy 加速开关，用于应用更新检查、安装包下载和托管 Java 运行时下载。
-- 加速请求失败时会自动改用 GitHub 直连。下载的应用安装包和 Java 运行时仍会执行签名或 SHA-256 校验。
+- 无法读取或解析 DataNexa 的关键配置时会自动进入恢复模式。可手动修复文件后重启，或选择“备份并重置”，恢复默认配置。
 
-##### 帮助与反馈
+#### 调整与改进
 
-- 侧边栏新增“帮助与反馈”页面，可打开在线使用手册或 GitHub 问题反馈入口。
-- macOS 菜单栏菜单现已本地化，并增加打开帮助文档的入口。
-
-#### 调整与问题修复
-
-- 修复更新设置中的开关会响应到其他开关状态的问题；现在每个开关只控制自身选项。
+- 调整“新增/编辑数据库连接”窗口的布局，优化用户体验。
+- 选择常见 JDBC 驱动时，连接窗口会填入 URL 模板，不会覆盖手动填写的 URL。驱动类可自动识别，也可手动指定。
+- 编辑连接时会标明密码是否已保存，可选择清除，保存后生效。
+- 修复 PostgreSQL 只读查询中的 `LATERAL … WITH ORDINALITY` 被误拦截的问题。
 
 ### English
 
 #### Highlights
 
-- MCP can now start automatically with DataNexa, with a new background-running tip explaining that the service can continue after the window is closed.
-- Added optional GitHub download acceleration for users with unreliable connections when checking for updates or downloading the app and Java runtime.
-- Added a Help & Feedback page with direct links to the online manual and GitHub issue reporting.
+- Added restricted writes (preview) for SQLite, MySQL, and PostgreSQL. You can now allow agents to submit write requests through DataNexa when needed.
+- Added recovery mode. If the configuration file fails to load, DataNexa opens a recovery screen instead of quitting. From there, you can open the configuration folder or back up and reset the configuration.
 
 #### Added
 
-##### Automatic MCP Startup and Background Running
+##### Restricted Writes (Preview)
 
-- Added a setting to start the MCP server whenever DataNexa launches. When “Launch DataNexa at login” is enabled, the MCP server starts automatically as well.
-- After the MCP server starts for the first time, the Overview page shows a one-time tip explaining that DataNexa can keep running in the background after the window closes, with a shortcut to enable launch at login.
+- Insert one row into an authorized table, or update or delete one row by its full primary key. Existing SQL tools and JDBC connections remain read-only.
+- Use the Restricted Writes page to select connections and tables that allow writes, and grant insert, update, or delete permissions to access tokens. DataNexa prompts you to approve each write request.
+- Submitting a write through MCP returns a receipt immediately. The Audit page shows approval and execution results.
+- Restricted writes are off by default and require explicit permission at several levels. Existing read-only protections are unchanged.
 
-##### GitHub Download Acceleration
+##### Recovery Mode
 
-- Added an optional GH-Proxy setting for app update checks, installer downloads, and managed Java runtime downloads.
-- If an accelerated request fails, DataNexa automatically retries directly with GitHub. App installers and Java runtimes remain subject to signature or SHA-256 verification.
+- DataNexa enters recovery mode automatically if it cannot read or parse its configuration file. Fix the file and restart, or choose “Back up and reset” to restore the default configuration.
 
-##### Help & Feedback
+#### Changes and Improvements
 
-- Added a Help & Feedback page in the sidebar, with links to the online manual and GitHub issue reporting.
-- Localized the macOS menu bar and added an entry to open the help documentation.
-
-#### Changes and Fixes
-
-- Fixed update settings switches affecting the state of other switches. Each switch now controls only its own setting.
+- Updated the layout of the dialog for adding or editing database connections.
+- Selecting a common JDBC driver fills in a URL template without replacing a URL you entered. The driver class can be detected automatically or set manually.
+- The connection editor shows whether a password is saved. You can choose to clear it the next time you save.
+- Valid PostgreSQL read-only queries using `LATERAL … WITH ORDINALITY` are no longer blocked by the SQL policy.
