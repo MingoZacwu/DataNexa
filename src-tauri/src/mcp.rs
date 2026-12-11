@@ -2537,8 +2537,11 @@ async fn execute_read_tool(
             .await?;
             if !policy.allowed {
                 denied = true;
-                app.audit
-                    .record_with_actor(
+                let audited = audit_sql(&app, &connection.kind, &sql).await;
+                let alert_sql = audited.as_str().to_string();
+                let audit_id = app
+                    .audit
+                    .record_with_actor_returning_id(
                         actor.clone(),
                         Some(connection_id),
                         Some(connection.name.clone()),
@@ -2547,10 +2550,23 @@ async fn execute_read_tool(
                         Some(policy.reason.clone()),
                         None,
                         None,
-                        Some(audit_sql(&app, &connection.kind, &sql).await),
+                        Some(audited),
                         retention_days,
                     )
                     .await?;
+                let alert_app = app.clone();
+                let alert_actor = actor.clone();
+                let alert_connection = Some(connection.name.clone());
+                tauri::async_runtime::spawn(async move {
+                    crate::security_alert::notify_sql_blocked(
+                        alert_app,
+                        alert_actor,
+                        alert_connection,
+                        alert_sql,
+                        Some(audit_id),
+                    )
+                    .await;
+                });
                 ReadToolOutput::ReadonlySql(policy, None)
             } else {
                 let result = result.ok_or_else(|| anyhow::anyhow!("missing query result"))?;
@@ -2609,8 +2625,11 @@ async fn execute_read_tool(
                 .await?;
                 if !policy.allowed {
                     denied = true;
-                    app.audit
-                        .record_with_actor(
+                    let audited = audit_sql(&app, &connection.kind, &sql).await;
+                    let alert_sql = audited.as_str().to_string();
+                    let audit_id = app
+                        .audit
+                        .record_with_actor_returning_id(
                             actor.clone(),
                             Some(connection_id),
                             Some(connection.name.clone()),
@@ -2619,10 +2638,23 @@ async fn execute_read_tool(
                             Some(policy.reason.clone()),
                             None,
                             None,
-                            Some(audit_sql(&app, &connection.kind, &sql).await),
+                            Some(audited),
                             retention_days,
                         )
                         .await?;
+                    let alert_app = app.clone();
+                    let alert_actor = actor.clone();
+                    let alert_connection = Some(connection.name.clone());
+                    tauri::async_runtime::spawn(async move {
+                        crate::security_alert::notify_sql_blocked(
+                            alert_app,
+                            alert_actor,
+                            alert_connection,
+                            alert_sql,
+                            Some(audit_id),
+                        )
+                        .await;
+                    });
                     ReadToolOutput::ExplainSql(policy, None)
                 } else {
                     let result = result.ok_or_else(|| anyhow::anyhow!("missing query result"))?;

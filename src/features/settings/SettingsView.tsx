@@ -239,6 +239,7 @@ export function SettingsView({
         && current.auto_circuit_breaker === settings.auto_circuit_breaker
         && current.auto_circuit_breaker_window_minutes === settings.auto_circuit_breaker_window_minutes
         && current.auto_circuit_breaker_threshold === settings.auto_circuit_breaker_threshold
+        && current.security_alert_popup_enabled === settings.security_alert_popup_enabled
         && current.debug_logging_enabled === settings.debug_logging_enabled;
       if (saved) settingsDraftDirty.current = false;
       return saved ? settings : current;
@@ -798,6 +799,27 @@ export function SettingsView({
                   {bearerAuthEnabled ? t.settings.circuitBreakerNote : t.settings.circuitBreakerRequiresBearer}
                 </li>
               </ul>
+            </section>
+
+            <section className="panel">
+              <h2>{t.settings.securityAlertPopup}</h2>
+              <div className="form-grid settings-grid">
+                <div className="field span-all">
+                  <span>{t.settings.securityAlertPopupField}</span>
+                  <SwitchField
+                    label={t.settings.securityAlertPopupToggle}
+                    tooltip={t.settings.securityAlertPopupHint}
+                    checked={settingsDraft.security_alert_popup_enabled}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      const next = { ...settingsDraft, security_alert_popup_enabled: checked };
+                      settingsDraftDirty.current = true;
+                      setSettingsDraft(next);
+                      onSaveSettings(next);
+                    }}
+                  />
+                </div>
+              </div>
             </section>
 
             <Dialog.Portal>

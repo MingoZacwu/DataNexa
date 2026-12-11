@@ -36,6 +36,9 @@ impl AuditSql {
     pub fn redacted() -> Self {
         Self(REDACTED_UNKNOWN_DIALECT_SQL.to_string())
     }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -518,19 +521,50 @@ impl AuditLogger {
         sql: Option<AuditSql>,
         retention_days: u32,
     ) -> anyhow::Result<()> {
+        self.record_with_actor_returning_id(
+            actor,
+            connection_id,
+            connection_name,
+            tool,
+            status,
+            reason,
+            elapsed_ms,
+            row_count,
+            sql,
+            retention_days,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_with_actor_returning_id(
+        &self,
+        actor: AuditActor,
+        connection_id: Option<String>,
+        connection_name: Option<String>,
+        tool: impl Into<String>,
+        status: AuditStatus,
+        reason: Option<String>,
+        elapsed_ms: Option<u64>,
+        row_count: Option<usize>,
+        sql: Option<AuditSql>,
+        retention_days: u32,
+    ) -> anyhow::Result<String> {
         let result = async {
             if !self.is_ready().await {
                 return Err(anyhow::anyhow!("audit migration is not ready"));
             }
             let _guard = self.persist_lock.lock().await;
             self.ensure_initialized().await?;
+            let event_id = Uuid::new_v4().to_string();
             let mut tx = self.pool.begin().await?;
             sqlx::query("INSERT INTO audit_events (event_id,timestamp_ms,connection_id,connection_name,tool,status,reason,elapsed_ms,row_count,sql,token_id,access_source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(Uuid::new_v4().to_string()).bind(Utc::now().timestamp_millis()).bind(connection_id).bind(connection_name).bind(tool.into())
+                .bind(&event_id).bind(Utc::now().timestamp_millis()).bind(connection_id).bind(connection_name).bind(tool.into())
                 .bind(status_text(&status)).bind(reason).bind(elapsed_ms.map(|v| v as i64)).bind(row_count.map(|v| v as i64)).bind(sql.map(|v| truncate_sql(v.0))).bind(actor.token_id).bind(actor.source).execute(&mut *tx).await?;
             trim_transaction(&mut tx, retention_days).await?;
             tx.commit().await?;
-            Ok::<(), anyhow::Error>(())
+            Ok::<String, anyhow::Error>(event_id)
         }.await;
         result.map_err(|error| {
             // Callers frequently discard this result, so a dropped audit event

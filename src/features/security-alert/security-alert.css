@@ -1,0 +1,442 @@
+/* Scoped to the non-intrusive desktop security alert window. */
+:root[data-window="security-alert"],
+:root[data-window="security-alert"] body,
+:root[data-window="security-alert"] #root {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  background-image: none;
+}
+
+:root[data-security-alert-preview="true"] #root {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+
+.guard-toast {
+  --gt-ink: #0f172a;
+  --gt-muted: rgba(15, 23, 42, 0.72);
+  --gt-blue: #1d5ce6;
+  --gt-red: #dc3845;
+  --gt-amber: #e59512;
+  --gt-surface: rgba(248, 251, 255, 0.90);
+  --gt-code-bg: rgba(232, 238, 247, 0.86);
+  --gt-code-border: rgba(53, 76, 111, 0.16);
+  --gt-radius: 12px;
+  --gt-rim-spot: radial-gradient(240px 140px at 4% 0%, rgba(255, 255, 255, 0.98) 0%, rgba(255, 224, 228, 0.85) 36%, transparent 74%);
+  --gt-rim-base: linear-gradient(150deg, rgba(255, 255, 255, 0.88) 0%, rgba(223, 71, 82, 0.30) 38%, rgba(53, 76, 111, 0.22) 76%, rgba(255, 255, 255, 0.56) 100%);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--gt-radius);
+  border: 0;
+  padding: 13px 13px 13px 14px;
+  color: var(--gt-ink);
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+
+  background-color: var(--gt-surface);
+  background-image:
+    radial-gradient(240px 130px at 0% 0%, rgba(223, 71, 82, 0.14), transparent 68%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.06) 48%, transparent 100%);
+  animation: guard-toast-in 200ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+/* Windows 11 DWM rounds frameless windows at 8px; matching it keeps the 1px
+   masked glass rim flush along every corner without clipping. */
+:root[data-platform="windows"]:not([data-security-alert-preview="true"]) .guard-toast {
+  --gt-radius: 8px;
+}
+
+:root[data-security-alert-preview="true"] .guard-toast {
+  width: 376px;
+  height: 138px;
+  box-shadow: 0 22px 54px rgba(18, 30, 52, 0.22), 0 4px 14px rgba(18, 30, 52, 0.10);
+}
+
+/* Seamless 1px curved glass rim wrapping around all four corners. */
+.guard-toast::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--gt-rim-spot), var(--gt-rim-base);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Dark theme: calibrated tint and contrast so white backgrounds behind
+   Acrylic/Vibrancy never wash out secondary labels or links. */
+:root.dark .guard-toast {
+  --gt-ink: #f8fafc;
+  --gt-muted: rgba(226, 234, 246, 0.78);
+  --gt-blue: #8ab8ff;
+  --gt-red: #ff7a86;
+  --gt-amber: #f0b64c;
+  --gt-surface: rgba(18, 24, 34, 0.90);
+  --gt-code-bg: rgba(9, 13, 20, 0.72);
+  --gt-code-border: rgba(169, 191, 221, 0.18);
+  --gt-rim-spot: radial-gradient(240px 140px at 2% 0%, rgba(255, 214, 218, 0.92) 0%, rgba(255, 138, 150, 0.56) 36%, transparent 72%);
+  --gt-rim-base: linear-gradient(150deg, rgba(255, 196, 204, 0.42) 0%, rgba(255, 255, 255, 0.20) 28%, rgba(169, 191, 221, 0.16) 68%, rgba(255, 128, 140, 0.24) 100%);
+
+  background-image:
+    radial-gradient(260px 135px at 0% 0%, rgba(255, 92, 108, 0.24), transparent 66%),
+    radial-gradient(200px 90px at 88% 0%, rgba(160, 196, 255, 0.10), transparent 65%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 42%, transparent 100%);
+}
+
+/* Circuit breaker escalation: red + warm amber dual corner wash. */
+.guard-toast.is-breaker {
+  --gt-rim-spot: radial-gradient(250px 150px at 4% 0%, rgba(255, 255, 255, 0.98) 0%, rgba(255, 206, 178, 0.82) 38%, transparent 74%);
+  --gt-rim-base: linear-gradient(150deg, rgba(255, 255, 255, 0.88) 0%, rgba(216, 56, 76, 0.38) 38%, rgba(229, 149, 18, 0.22) 76%, rgba(255, 255, 255, 0.46) 100%);
+
+  background-image:
+    radial-gradient(260px 145px at 0% 0%, rgba(216, 56, 76, 0.18), transparent 68%),
+    radial-gradient(200px 120px at 100% 0%, rgba(229, 149, 18, 0.11), transparent 64%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.04) 48%, transparent 100%);
+}
+
+:root.dark .guard-toast.is-breaker {
+  --gt-surface: rgba(24, 19, 25, 0.90);
+  --gt-code-bg: rgba(14, 9, 13, 0.72);
+  --gt-code-border: rgba(255, 134, 146, 0.24);
+  --gt-rim-spot: radial-gradient(250px 145px at 2% 0%, rgba(255, 218, 198, 0.92) 0%, rgba(255, 114, 128, 0.62) 38%, transparent 72%);
+  --gt-rim-base: linear-gradient(150deg, rgba(255, 176, 168, 0.46) 0%, rgba(255, 112, 125, 0.28) 34%, rgba(240, 182, 76, 0.18) 72%, rgba(255, 112, 125, 0.28) 100%);
+
+  background-image:
+    radial-gradient(270px 145px at 0% 0%, rgba(242, 72, 92, 0.30), transparent 66%),
+    radial-gradient(210px 110px at 95% 0%, rgba(240, 182, 76, 0.13), transparent 65%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 42%, transparent 100%);
+}
+
+/* When OS Acrylic (Windows) or Active Vibrancy (macOS) is active underneath,
+   lower the CSS surface alpha so native blur breathes through while preserving
+   cross-polarity text readability. */
+:root[data-system-material="enabled"] .guard-toast {
+  background-color: rgba(248, 251, 255, 0.30);
+}
+
+:root.dark[data-system-material="enabled"] .guard-toast {
+  background-color: rgba(17, 22, 31, 0.34);
+}
+
+:root.dark[data-system-material="enabled"] .guard-toast.is-breaker {
+  background-color: rgba(24, 18, 23, 0.38);
+}
+
+/* macOS HudWindow vibrancy has less built-in tint than Windows Acrylic, so give
+   it a slightly firmer floor to protect contrast against opposite backgrounds. */
+:root[data-platform="macos"][data-system-material="enabled"] .guard-toast {
+  background-color: rgba(248, 251, 255, 0.62);
+}
+
+:root.dark[data-platform="macos"][data-system-material="enabled"] .guard-toast {
+  background-color: rgba(17, 22, 31, 0.60);
+}
+
+:root.dark[data-platform="macos"][data-system-material="enabled"] .guard-toast.is-breaker {
+  background-color: rgba(24, 18, 23, 0.64);
+}
+
+.gt-top {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 11px;
+  align-items: center;
+}
+
+.gt-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--gt-red);
+  background: linear-gradient(155deg, rgba(223, 71, 82, 0.16), rgba(223, 71, 82, 0.06));
+  border: 1px solid rgba(223, 71, 82, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    0 3px 10px rgba(223, 71, 82, 0.14);
+}
+
+:root.dark .gt-tile {
+  background: linear-gradient(155deg, rgba(255, 112, 125, 0.26), rgba(255, 112, 125, 0.08));
+  border-color: rgba(255, 140, 150, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 228, 0.32),
+    0 4px 14px rgba(255, 76, 96, 0.22);
+}
+
+.gt-tile.is-solid {
+  color: #fff;
+  border-color: #ff9aa2;
+  background: linear-gradient(145deg, #f2566a, #c31b2e 74%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 232, 0.45),
+    0 5px 14px rgba(195, 27, 46, 0.34);
+}
+
+:root.dark .gt-tile.is-solid {
+  border-color: #ff8b95;
+  background: linear-gradient(145deg, #ff5b6c, #c01f31 74%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 220, 224, 0.38),
+    0 5px 16px rgba(224, 42, 66, 0.42);
+}
+
+.gt-head-text {
+  min-width: 0;
+}
+
+.gt-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gt-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: var(--gt-ink);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gt-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--gt-red);
+  padding: 0 5px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 999px;
+  background: rgba(223, 71, 82, 0.13);
+}
+
+:root.dark .gt-count {
+  background: rgba(255, 112, 125, 0.20);
+}
+
+.gt-origin {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--gt-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gt-origin strong {
+  color: var(--gt-ink);
+  font-weight: 500;
+}
+
+.gt-close {
+  align-self: start;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gt-muted);
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.gt-close:hover {
+  background: rgba(120, 134, 158, 0.18);
+  color: var(--gt-ink);
+}
+
+.gt-code {
+  margin-top: 9px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--gt-code-bg);
+  border: 1px solid var(--gt-code-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--gt-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root.dark .gt-code {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.gt-code code {
+  font-family: "Cascadia Code", "JetBrains Mono", "Consolas", "SFMono-Regular", monospace;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gt-code .kw {
+  color: var(--gt-red);
+  font-weight: 600;
+  padding: 1px 4px;
+  margin-right: 1px;
+  border-radius: 4px;
+  background: rgba(223, 71, 82, 0.12);
+}
+
+:root.dark .gt-code .kw {
+  color: #ff8591;
+  background: rgba(255, 112, 125, 0.18);
+}
+
+.gt-breaker-box {
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--gt-code-bg);
+  border: 1px solid var(--gt-code-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--gt-ink);
+}
+
+:root.dark .gt-breaker-box {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.gt-breaker-stat {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gt-breaker-stat strong {
+  color: var(--gt-red);
+  font-weight: 600;
+}
+
+.gt-status-text {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gt-red);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gt-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gt-red);
+  box-shadow: 0 0 8px rgba(255, 92, 108, 0.72);
+}
+
+.gt-foot {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--gt-muted);
+}
+
+.gt-foot-note {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.gt-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--gt-blue);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gt-link.secondary {
+  color: var(--gt-muted);
+  font-weight: 400;
+}
+
+.gt-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gt-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.gt-progress-bar {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--gt-red), color-mix(in srgb, var(--gt-red) 45%, var(--gt-amber)));
+  opacity: 0.85;
+  animation: guard-toast-countdown var(--gt-duration, 5000ms) linear forwards;
+}
+
+.guard-toast.is-paused .gt-progress-bar {
+  animation-play-state: paused;
+}
+
+@keyframes guard-toast-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes guard-toast-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

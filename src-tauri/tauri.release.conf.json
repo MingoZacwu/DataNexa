@@ -1,14 +1,4 @@
 {
-  "app": {
-    "security": {
-      "capabilities": [
-        "default",
-        "write-approval",
-        "write-approval-preview",
-        "plugin-approval"
-      ]
-    }
-  },
   "bundle": {
     "createUpdaterArtifacts": true
   },

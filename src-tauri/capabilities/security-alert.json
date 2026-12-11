@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "security-alert",
+  "description": "Non-intrusive desktop notifications for read-only policy blocks and circuit breaker trips",
+  "windows": ["security-alert"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-security-alert",
+    "allow-ready-security-alert",
+    "allow-close-security-alert",
+    "allow-open-security-alert-target",
+    "allow-set-window-material-theme"
+  ]
+}

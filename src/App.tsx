@@ -9,7 +9,7 @@ import { detectLocale, formatList, formatMessage, messages, normalizeLocale, per
 import type { Locale } from "./i18n";
 import { api, WRONG_PASSWORD_ERROR } from "./lib/tauri";
 import { useAppUpdater } from "./lib/updater";
-import type { AppSnapshot, AuditEvent, ConnectionConfig, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, PolicyCheckResult, ServerConfig, SettingsConfig } from "./types";
+import type { AppSnapshot, AuditEvent, ConnectionConfig, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, MainNavigationPayload, PolicyCheckResult, ServerConfig, SettingsConfig } from "./types";
 import { WriteCenterView, type WriteDrafts } from "./features/write-center/WriteCenterView";
 import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName, writeToolsEnabled } from "./write-i18n";
 import { detectThemeMode, persistThemeMode, resolveTheme, systemTheme } from "./app/theme";
@@ -440,6 +440,65 @@ function App() {
       cancelled = true;
       unlisten?.();
       window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
+
+    const applyNavigation = async (payload: MainNavigationPayload) => {
+      if (cancelled) return;
+      if (payload.view === "audit") {
+        setAuditFilters({ from: "", to: "", tool: "", connection: "", status: "", token: "" });
+        setActiveView("audit");
+        try {
+          const next = await api.snapshot();
+          if (cancelled) return;
+          applySnapshot(next);
+          if (payload.audit_id) {
+            const matched = next.audit_events.find((item) => item.id === payload.audit_id) ?? null;
+            if (matched) setSelectedAudit(matched);
+          }
+        } catch {
+          // Keep the user on the Audit view even if the refresh fails.
+        }
+        return;
+      }
+      if (payload.view === "access") {
+        setActiveView("access");
+        if (payload.token_id) setSelectedTokenId(payload.token_id);
+        try {
+          const next = await api.snapshot();
+          if (cancelled) return;
+          applySnapshot(next);
+        } catch {
+          // Keep the user on the Access Control view even if the refresh fails.
+        }
+      }
+    };
+
+    void listen<MainNavigationPayload>("main-navigate", (event) => {
+      void api.takePendingNavigation().catch(() => null);
+      void applyNavigation(event.payload);
+    }).then((dispose) => {
+      if (cancelled) dispose();
+      else unlisten = dispose;
+    }).catch(() => {
+      // Ignore outside Tauri runtime.
+    });
+
+    void api.takePendingNavigation().then((pending) => {
+      if (!cancelled && pending) {
+        void applyNavigation(pending);
+      }
+    }).catch(() => {
+      // Ignore outside Tauri runtime.
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
     };
   }, []);
 

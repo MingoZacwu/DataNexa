@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WriteApprovalWindow } from "./features/approval/WriteApprovalWindow";
 import { PluginApprovalWindow } from "./features/approval/PluginApprovalWindow";
+import { SecurityAlertWindow } from "./features/security-alert/SecurityAlertWindow";
 import App from "./App";
 import { ConfigErrorPage } from "./features/errors/ConfigErrorPage";
 import { detectLocale, messages } from "./i18n";
@@ -12,6 +13,7 @@ import type { ConfigLoadFailure } from "./types";
 import "./styles.css";
 import "./future-glass.css";
 import "./features/approval/write-approval.css";
+import "./features/security-alert/security-alert.css";
 
 // Only the native window label selects the privileged approval UI. Browser
 // previews are local demonstrations and never call approval commands.
@@ -21,9 +23,18 @@ const previewParams = !isTauri ? new URLSearchParams(window.location.search) : n
 const approvalPreview = nativeLabel === "write-approval-preview" || previewParams?.get("write-approval-preview") === "1";
 const pluginApproval = nativeLabel === "plugin-approval";
 const approvalWindow = nativeApproval || approvalPreview || pluginApproval;
+const securityAlertPreviewParam = previewParams?.get("security-alert-preview");
+const securityAlertPreview: "sql" | "breaker" | null =
+  securityAlertPreviewParam === "sql" || securityAlertPreviewParam === "breaker"
+    ? securityAlertPreviewParam
+    : null;
+const securityAlertWindow = nativeLabel === "security-alert" || securityAlertPreview !== null;
 if (approvalWindow) {
   document.documentElement.dataset.window = "write-approval";
   document.documentElement.dataset.approvalPreview = String(approvalPreview);
+} else if (securityAlertWindow) {
+  document.documentElement.dataset.window = "security-alert";
+  document.documentElement.dataset.securityAlertPreview = String(securityAlertPreview !== null);
 }
 
 const themeMode = (() => {
@@ -43,11 +54,11 @@ document.documentElement.classList.toggle("dark", themeMode === "dark" || (theme
 // Forward global script errors and unhandled promise rejections to the Rust
 // debug log so runtime failures are captured even when no toast is shown.
 window.addEventListener("error", (event) => {
-  if (approvalWindow) return; // Approval values must never reach global logs.
+  if (approvalWindow || securityAlertWindow) return; // Approval and SQL alert values must never reach global logs.
   void api.logFrontendEvent("error", `${event.message} (${event.filename}:${event.lineno}:${event.colno})`);
 });
 window.addEventListener("unhandledrejection", (event) => {
-  if (approvalWindow) return; // Native errors can contain sensitive SQL values.
+  if (approvalWindow || securityAlertWindow) return; // Native errors can contain sensitive SQL values.
   const reason = event.reason instanceof Error
     ? `${event.reason.name}: ${event.reason.message}`
     : String(event.reason);
@@ -145,6 +156,14 @@ function Root() {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {pluginApproval ? <PluginApprovalWindow /> : approvalWindow ? <WriteApprovalWindow previewMode={approvalPreview} /> : <Root />}
+    {securityAlertWindow ? (
+      <SecurityAlertWindow previewMode={securityAlertPreview} />
+    ) : pluginApproval ? (
+      <PluginApprovalWindow />
+    ) : approvalWindow ? (
+      <WriteApprovalWindow previewMode={approvalPreview} />
+    ) : (
+      <Root />
+    )}
   </React.StrictMode>
 );

@@ -33,7 +33,8 @@
         "default",
         "write-approval",
         "write-approval-preview",
-        "plugin-approval"
+        "plugin-approval",
+        "security-alert"
       ]
     }
   },

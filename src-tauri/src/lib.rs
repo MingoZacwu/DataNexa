@@ -16,6 +16,7 @@ mod plugin_api;
 mod plugin_approval;
 mod plugin_tools;
 mod policy;
+mod security_alert;
 mod startup;
 mod state;
 mod tool_execution;
@@ -120,6 +121,10 @@ pub(crate) fn apply_system_material(
     window: &WebviewWindow,
     dark: Option<bool>,
 ) -> Result<bool, String> {
+    if window.label() == security_alert::WINDOW_LABEL {
+        return security_alert::apply_alert_material(window, dark);
+    }
+
     #[cfg(not(target_os = "windows"))]
     let _ = dark;
 
@@ -403,7 +408,7 @@ fn reveal_main_window(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     let _ = startup::set_app_in_dock(true);
     // The single-instance callback can fire before `setup` has managed the
     // application state, so never unwrap here: showing the existing window is
@@ -664,6 +669,8 @@ pub fn run() {
             app.manage(write_approval::ApprovalWindowState::default());
             app.manage(write_approval::PreviewWindowState::default());
             app.manage(plugin_approval::ApprovalWindows::default());
+            app.manage(security_alert::SecurityAlertState::default());
+            app.manage(security_alert::PendingMainNavigation::default());
             app.manage(ExitState::default());
 
             let tray_icon = status_tray_icon(TrayMcpStatus::Stopped);
@@ -890,6 +897,13 @@ pub fn run() {
                 }
                 return;
             }
+            if window.label() == security_alert::WINDOW_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    security_alert::native_close_requested(window.app_handle());
+                }
+                return;
+            }
             if window.label() == write_approval::WINDOW_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -919,6 +933,11 @@ pub fn run() {
             plugin_approval::drag_plugin_approval,
             plugin_approval::list_plugin_grants,
             plugin_approval::update_plugin_grant,
+            security_alert::get_security_alert,
+            security_alert::ready_security_alert,
+            security_alert::close_security_alert,
+            security_alert::open_security_alert_target,
+            security_alert::take_pending_navigation,
             get_boot_status,
             reset_corrupt_config,
             open_config_directory,
@@ -1009,6 +1028,8 @@ pub fn run() {
                     write_approval::native_destroyed(app);
                 } else if label == plugin_approval::WINDOW_LABEL {
                     plugin_approval::native_destroyed(app);
+                } else if label == security_alert::WINDOW_LABEL {
+                    security_alert::native_destroyed(app);
                 } else if label == "main" {
                     sync_dock_visibility(app);
                 }

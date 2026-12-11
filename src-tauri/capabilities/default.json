@@ -10,6 +10,7 @@
     "allow-get-app-snapshot",
     "allow-list-plugin-grants",
     "allow-update-plugin-grant",
+    "allow-take-pending-navigation",
     "allow-get-boot-status",
     "allow-reset-corrupt-config",
     "allow-open-config-directory",

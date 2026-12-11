@@ -17,6 +17,7 @@ import type {
   JdbcCacheSelection,
   JdbcStatus,
   JdbcStorageStatus,
+  MainNavigationPayload,
   McpToolInfo,
   PluginGrant,
   PluginGrantUpdate,
@@ -125,6 +126,7 @@ const mockSnapshot: AppSnapshot = {
       auto_circuit_breaker: false,
       auto_circuit_breaker_window_minutes: 10,
       auto_circuit_breaker_threshold: 5,
+      security_alert_popup_enabled: true,
       debug_logging_enabled: false
     },
     tools: mockTools.map(({ name, enabled }) => ({ name, enabled })),
@@ -693,6 +695,10 @@ export const api = {
     return invoke<void>("log_frontend_event", { kind, message });
   },
   openDebugLogDirectory: () => command<void>("open_debug_log_directory", undefined, undefined),
+  takePendingNavigation: () =>
+    isTauri
+      ? invoke<MainNavigationPayload | null>("take_pending_navigation")
+      : Promise.resolve<MainNavigationPayload | null>(null),
   /** Picks the destination only, so the caller can defer any busy state until
    * after the native dialog closes. */
   pickConnectionExportPath: async (locale: Locale, encrypted: boolean) => {

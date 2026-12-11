@@ -69,9 +69,10 @@ async fn evaluate_inner(app: Arc<AppState>, token_id: String) -> anyhow::Result<
             "circuit breaker tripped: token disabled (denials={count}, window={window_minutes}m, threshold={threshold})"
         ),
     );
-    app.audit
-        .record_with_actor(
-            AuditActor::system_for_token(token_id),
+    let audit_id = app
+        .audit
+        .record_with_actor_returning_id(
+            AuditActor::system_for_token(token_id.clone()),
             None,
             None,
             CIRCUIT_BREAKER_TOOL,
@@ -83,5 +84,16 @@ async fn evaluate_inner(app: Arc<AppState>, token_id: String) -> anyhow::Result<
             retention_days,
         )
         .await?;
+    tauri::async_runtime::spawn(async move {
+        crate::security_alert::notify_circuit_breaker(
+            app,
+            token_id,
+            window_minutes,
+            threshold,
+            count,
+            Some(audit_id),
+        )
+        .await;
+    });
     Ok(())
 }

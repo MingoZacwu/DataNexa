@@ -67,7 +67,14 @@ export interface SettingsConfig {
   auto_circuit_breaker: boolean;
   auto_circuit_breaker_window_minutes: number;
   auto_circuit_breaker_threshold: number;
+  security_alert_popup_enabled: boolean;
   debug_logging_enabled: boolean;
+}
+
+export interface MainNavigationPayload {
+  view: "audit" | "access";
+  audit_id?: string | null;
+  token_id?: string | null;
 }
 
 export interface ToolConfig {

@@ -907,7 +907,16 @@ pub async fn save_settings_config(
             return Err(reason);
         }
     }
-    let audit_retention_days = state.config.read().await.settings.audit_retention_days;
+    let (audit_retention_days, security_alert_popup_enabled) = {
+        let config = state.config.read().await;
+        (
+            config.settings.audit_retention_days,
+            config.settings.security_alert_popup_enabled,
+        )
+    };
+    if !security_alert_popup_enabled {
+        crate::security_alert::dismiss_if_open(&app).await;
+    }
     state
         .audit
         .trim(audit_retention_days)

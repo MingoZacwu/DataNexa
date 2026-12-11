@@ -77,6 +77,10 @@ pub struct SettingsConfig {
     pub auto_circuit_breaker_window_minutes: u32,
     #[serde(default = "default_circuit_breaker_threshold")]
     pub auto_circuit_breaker_threshold: u32,
+    // Show a compact, non-focusing desktop toast when the read-only policy
+    // blocks a SQL statement or when the auto circuit breaker trips a token.
+    #[serde(default = "default_true")]
+    pub security_alert_popup_enabled: bool,
     // Runtime debug logging writes sanitized internal diagnostics to a
     // rotating file under the app log directory. Disabled by default so no
     // log files are created for regular usage.
@@ -352,6 +356,7 @@ impl Default for SettingsConfig {
             auto_circuit_breaker: false,
             auto_circuit_breaker_window_minutes: default_circuit_breaker_window_minutes(),
             auto_circuit_breaker_threshold: default_circuit_breaker_threshold(),
+            security_alert_popup_enabled: true,
             debug_logging_enabled: false,
         }
     }
