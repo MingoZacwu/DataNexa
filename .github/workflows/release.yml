@@ -186,7 +186,7 @@ jobs:
         include:
           - platform: macos-15
             rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-            args: '--config src-tauri/tauri.release.conf.json --features updater --bundles app,dmg --target universal-apple-darwin'
+            args: '--config src-tauri/tauri.release.conf.json --features updater --bundles app --target universal-apple-darwin'
           - platform: windows-latest
             rust_targets: ''
             args: '--config src-tauri/tauri.release.conf.json --features updater --bundles nsis'
@@ -276,6 +276,42 @@ jobs:
           uploadUpdaterJson: false
           uploadUpdaterSignatures: true
           args: ${{ matrix.args }}
+
+      - name: Set up Python for macOS DMG packaging
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build and sign macOS DMG
+        if: runner.os == 'macOS'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          target_dir="${CARGO_TARGET_DIR:-src-tauri/target}"
+          app="$target_dir/universal-apple-darwin/release/bundle/macos/DataNexa.app"
+          # Match the existing tauri-action release asset naming for SemVer build metadata.
+          asset_version="${RELEASE_VERSION//+/.}"
+          dmg="src-tauri/target/release-assets/DataNexa_${asset_version}_universal.dmg"
+
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/datanexa"
+          codesign --verify --deep --strict "$app"
+          python -m pip install -r scripts/requirements-dmg.txt
+          python scripts/build-macos-dmg.py "$app" "$dmg"
+          codesign --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+          codesign --verify --strict "$dmg"
+          echo "DATANEXA_DMG_PATH=$dmg" >> "$GITHUB_ENV"
+
+      - name: Upload macOS DMG to draft release
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.resolve-tag.outputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" "$DATANEXA_DMG_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
 
   generate-manifest:
     name: Generate updater manifest

@@ -106,14 +106,17 @@ pnpm run build:portable
 
 ### 构建安装包
 
+Windows 和 Linux 可以运行 `pnpm run build:installer`，该命令会先构建 JDBC sidecar。安装包及平台相关产物位于 `src-tauri/target/release/bundle/`。
+
+macOS 使用与 GitHub Release 相同的 `dmgbuild` 脚本封装 DMG（打包需要 Python 3.11+）：
+
 ```bash
-pnpm run build:installer
-```
-
-该命令同样会先自动构建 JDBC sidecar。安装包及平台相关产物位于：
-
-```text
-src-tauri/target/release/bundle/
+python3 -m venv src-tauri/target/dmgbuild-venv
+src-tauri/target/dmgbuild-venv/bin/python -m pip install -r scripts/requirements-dmg.txt
+pnpm run build:installer --bundles app
+src-tauri/target/dmgbuild-venv/bin/python scripts/build-macos-dmg.py \
+  src-tauri/target/release/bundle/macos/DataNexa.app \
+  src-tauri/target/release/bundle/dmg/DataNexa.dmg
 ```
 
 安装包不内置 Java 运行时。JDBC 功能首次使用时，可在应用设置中下载 DataNexa 托管运行时，或选择本机已有的外部 Java 运行时。

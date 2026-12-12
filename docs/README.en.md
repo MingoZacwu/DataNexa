@@ -106,14 +106,17 @@ This command builds the JDBC sidecar automatically first (requires the JDK and M
 
 ### Build an Installer
 
+On Windows and Linux, run `pnpm run build:installer`. This builds the JDBC sidecar first and writes installers and platform-specific artifacts to `src-tauri/target/release/bundle/`.
+
+On macOS, package the DMG with the same `dmgbuild` script used by GitHub Release (requires Python 3.11 or later):
+
 ```bash
-pnpm run build:installer
-```
-
-This command also builds the JDBC sidecar automatically first. Installers and other platform-specific artifacts are written to:
-
-```text
-src-tauri/target/release/bundle/
+python3 -m venv src-tauri/target/dmgbuild-venv
+src-tauri/target/dmgbuild-venv/bin/python -m pip install -r scripts/requirements-dmg.txt
+pnpm run build:installer --bundles app
+src-tauri/target/dmgbuild-venv/bin/python scripts/build-macos-dmg.py \
+  src-tauri/target/release/bundle/macos/DataNexa.app \
+  src-tauri/target/release/bundle/dmg/DataNexa.dmg
 ```
 
 Installers do not bundle a Java runtime. When JDBC is first used, the DataNexa managed runtime can be downloaded from the app's settings, or an existing external Java runtime can be selected.
