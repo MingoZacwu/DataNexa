@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A local read-only database MCP gateway for AI agents
+  A local database MCP gateway for AI agents, with read-only protection and restricted writes
 </p>
 
 <p align="center">
@@ -22,13 +22,13 @@ DataNexa is a local database MCP service. It provides AI agents with a unified, 
 
 DataNexa natively supports SQLite, MySQL, and PostgreSQL, and connects to more databases through JDBC support (technical preview). Its desktop application is built with Tauri, React, and Rust.
 
-## Why DataNexa
+## What problem does DataNexa solve?
 
 Connecting an AI agent to a database is not the hard part; keeping it controlled and trustworthy is. DataNexa was built around three simple goals:
 
 **One MCP configuration, many databases.** As databases multiply, configuring a separate MCP server for each one quickly becomes tedious and hard to maintain. DataNexa aggregates all connections behind a single local MCP service: the agent side needs only one MCP configuration to access as many enabled databases as needed.
 
-**A first line of defense when no read-only account is available.** Ideally, an agent should always query data through a read-only database account. In reality, developers often do not have a read-only account for enterprise data. DataNexa acts as a gateway in front of the database: every statement is validated against the SQL syntax tree and rejected unless it is read-only, with additional limits on returned rows, execution time, and connections — narrowing the risk surface as much as possible when account permissions cannot be changed.
+**A first line of defense when no read-only account is available.** Ideally, an agent should always query data through a read-only database account. In reality, developers often do not have a read-only account for enterprise data. DataNexa acts as a gateway in front of the database: statements submitted to the existing query tools are validated against the SQL syntax tree and rejected unless they are read-only, with additional limits on returned rows, execution time, and connections — narrowing the risk surface as much as possible when account permissions cannot be changed.
 
 **See exactly what the AI did to your database.** The biggest unease about handing a database to an AI is not knowing what it actually executed. DataNexa keeps complete audit records locally: which SQL statement ran, when, through which tool, and what came back — so every data access is transparent and traceable.
 
@@ -37,13 +37,11 @@ Connecting an AI agent to a database is not the hard part; keeping it controlled
 - Manage read-only SQLite, MySQL, and PostgreSQL connections in one place
 - Connect to other databases through JDBC support (technical preview): install JDBC drivers from Maven and connect with a JDBC URL, still protected by the read-only policy and auditing
 - Provide MCP tools for schema discovery, column descriptions, data sampling, read-only SQL, and query plans
-- Validate queries against the SQL syntax tree and restrict them to read-only statements
-- Support Bearer token authentication, manual token rotation, and an access token auto circuit breaker
-- Store database passwords in the operating system credential vault instead of regular configuration files
+- Check SQL syntax trees to allow only read-only queries and block write statements and other potentially unsafe SQL
+- Set different access permissions for different agent tools
 - Enforce limits on returned rows, query execution time, and connection pool size
 - Keep local audit records with day-based retention and optional redaction of SQL literals
-- Provide connection diagnostics, tool controls, emergency disable, and connection import/export
-- Support Simplified Chinese and English interfaces, as well as light and dark themes
+- Support restricted writes (preview), off by default. Agents can write only with explicit user approval
 
 ## Interface Preview
 
@@ -132,7 +130,7 @@ pnpm run build
 
 "Read-only" is a risk-reduction measure, not a guarantee of absolute security. Before connecting real data, we recommend taking the following precautions:
 
-- Create a dedicated least-privilege database account for DataNexa and revoke write and administrative permissions at the database level
+- Create a dedicated, least-privilege database account for DataNexa. Revoke write and administrative permissions for read-only access. If you try restricted writes, grant only the required permissions on the relevant tables
 - Apply additional access controls to sensitive tables, sensitive fields, and production networks
 - Keep Bearer token authentication enabled and do not disclose the token to untrusted applications
 - Review audit records regularly and enable only the MCP tools required for the current task

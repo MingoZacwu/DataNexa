@@ -1,16 +1,29 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
-import { Cable, Database, MoreVertical, Power, SearchCheck, Trash2, X } from "lucide-react";
+import { Cable, Database, MoreVertical, PenLine, Power, RotateCcw, SearchCheck, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { formatMessage, type I18nMessages } from "../../i18n";
+import { formatMessage, type I18nMessages, type Locale } from "../../i18n";
+import { writeMessages } from "../../write-i18n";
 import type { ConnectionConfig, DatabaseType, JdbcDriverBundle } from "../../types";
 import { DATABASE_LOGOS } from "../../app/assets";
-import { defaultPort } from "../../app/utils";
-import { Field, FormSection, IconTooltip, PanelHeader, StatusPill } from "../../components/ui";
+import { defaultPort, updateScrollFade, useScrollFade } from "../../app/utils";
+import { Field, FormSection, IconTooltip, StatusPill } from "../../components/ui";
+import { suggestJdbcUrl } from "./jdbc-templates";
+
+const DATABASE_TYPE_OPTIONS: DatabaseType[] = ["sqlite", "mysql", "postgres", "jdbc"];
+
+const DATABASE_TYPE_LABELS: Record<DatabaseType, string> = {
+  sqlite: "SQLite",
+  mysql: "MySQL",
+  postgres: "PostgreSQL",
+  jdbc: "JDBC"
+};
 
 export function ConnectionsView({
   t,
+  locale,
+  onOpenWriteCenter,
   connections,
   busy,
   onEdit,
@@ -22,6 +35,8 @@ export function ConnectionsView({
   onCopyName
 }: {
   t: I18nMessages;
+  locale: Locale;
+  onOpenWriteCenter: (connectionId: string) => void;
   connections: ConnectionConfig[];
   busy: boolean;
   onEdit: (connection: ConnectionConfig) => void;
@@ -33,6 +48,7 @@ export function ConnectionsView({
   onCopyName: (name: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState(connections[0]?.id ?? "");
+  const wt = writeMessages[locale];
   const selected = connections.find((connection) => connection.id === selectedId) ?? connections[0];
 
   return (
@@ -92,6 +108,7 @@ export function ConnectionsView({
             <div className="inspector-actions">
               <button type="button" className="button soft" disabled={busy || !selected.enabled || !migrationReady} onClick={() => onTest(selected.id)}><Cable size={15} />{t.connections.test}</button>
               <button type="button" className="button ghost" disabled={busy || !selected.enabled || selected.type === "jdbc"} onClick={() => onDiagnose(selected.id)}><SearchCheck size={15} />{t.connections.diagnose}</button>
+              <button type="button" className="button ghost inspector-action-wide" onClick={() => onOpenWriteCenter(selected.id)}><PenLine size={15} />{wt.openCenter}</button>
             </div>
           </>
         ) : <div className="empty-state">{t.connections.empty}</div>}
@@ -129,6 +146,8 @@ export function ConnectionDialog({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onClose: () => void;
 }) {
+  const scrollFadeRef = useScrollFade();
+
   if (!editing) return null;
 
   return (
@@ -149,56 +168,111 @@ export function ConnectionDialog({
           </div>
 
           <form className="connection-form" onSubmit={onSubmit}>
-            <div className="connection-form-scroll">
+            <div className="connection-form-scroll" ref={scrollFadeRef} onScroll={updateScrollFade}>
             <FormSection title={t.connectionDialog.basicInfo}>
               <Field label={t.connectionDialog.name} span>
                 <input value={editing.name} onChange={(event) => onEditingChange({ ...editing, name: event.target.value })} required />
               </Field>
-              <Field label={t.connectionDialog.databaseType}>
-                <select
-                  value={editing.type}
-                  onChange={(event) => {
-                    const type = event.target.value as DatabaseType;
-                    onEditingChange({
-                      ...editing,
-                      type,
-                      database: type === "jdbc" ? "" : editing.database,
-                      host: type === "jdbc" ? null : editing.host,
-                      port: defaultPort(type),
-                      ssl_mode: type === "sqlite" || type === "jdbc" ? null : editing.ssl_mode ?? "prefer",
-                      jdbc_bundle_id: type === "jdbc" ? editing.jdbc_bundle_id ?? jdbcDrivers[0]?.bundle_id ?? null : null,
-                      jdbc_url: type === "jdbc" ? editing.jdbc_url ?? "" : null,
-                      jdbc_driver_class: type === "jdbc" ? editing.jdbc_driver_class ?? null : null
-                    });
-                  }}
-                >
-                  <option value="sqlite">SQLite</option>
-                  <option value="mysql">MySQL</option>
-                  <option value="postgres">PostgreSQL</option>
-                  <option value="jdbc">JDBC</option>
-                </select>
-              </Field>
+              <div className="field span-all">
+                <span>{t.connectionDialog.databaseType}</span>
+                <div className="db-type-grid" role="radiogroup" aria-label={t.connectionDialog.databaseType}>
+                  {DATABASE_TYPE_OPTIONS.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      role="radio"
+                      aria-checked={editing.type === type}
+                      className={clsx("db-type-option", editing.type === type && "selected")}
+                      onClick={() => {
+                        if (type === editing.type) return;
+                        const bundleId = type === "jdbc"
+                          ? editing.jdbc_bundle_id ?? jdbcDrivers[0]?.bundle_id ?? null
+                          : null;
+                        onEditingChange({
+                          ...editing,
+                          type,
+                          database: type === "jdbc" ? "" : editing.database,
+                          host: type === "jdbc" ? null : editing.host,
+                          port: defaultPort(type),
+                          ssl_mode: type === "sqlite" || type === "jdbc" ? null : editing.ssl_mode ?? "prefer",
+                          jdbc_bundle_id: bundleId,
+                          jdbc_url: type === "jdbc"
+                            ? suggestJdbcUrl(editing.jdbc_url, jdbcDrivers.find((driver) => driver.bundle_id === bundleId))
+                            : null,
+                          jdbc_driver_class: type === "jdbc" ? editing.jdbc_driver_class ?? null : null
+                        });
+                      }}
+                    >
+                      <span className="db-type-logo">
+                        {DATABASE_LOGOS[type]
+                          ? <img src={DATABASE_LOGOS[type]} alt="" aria-hidden="true" />
+                          : <Database size={16} aria-hidden="true" />}
+                      </span>
+                      <span className="db-type-name">{DATABASE_TYPE_LABELS[type]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </FormSection>
 
-            <FormSection title={t.connectionDialog.address}>
+            <FormSection title={t.connectionDialog.connectionInfo}>
               {editing.type === "sqlite" ? (
-                <Field label={t.connectionDialog.databaseFile} span>
-                  <input value={editing.database} onChange={(event) => onEditingChange({ ...editing, database: event.target.value })} placeholder="E:/data/app.db" required />
-                </Field>
+                <>
+                  <Field label={t.connectionDialog.databaseFile} span>
+                    <input value={editing.database} onChange={(event) => onEditingChange({ ...editing, database: event.target.value })} placeholder="E:/data/app.db" required />
+                  </Field>
+                  {editing.credential_ref && (
+                    <div className="field span-all">
+                      <span>{t.connectionDialog.password}</span>
+                      <div className="readonly-row">
+                        <span className={clsx("readonly-value", clearPassword && "pending")}>
+                          {clearPassword ? t.connectionDialog.clearPasswordPending : t.connectionDialog.passwordStored}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={busy}
+                          onClick={() => onClearPasswordChange(!clearPassword)}
+                        >
+                          {clearPassword ? t.connectionDialog.cancelClearCredential : t.connectionDialog.clearCredentialShort}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               ) : editing.type === "jdbc" ? (
                 <>
                   <Field label={t.connectionDialog.jdbcDriver} span>
                     <select
                       value={editing.jdbc_bundle_id ?? ""}
-                      onChange={(event) => onEditingChange({ ...editing, jdbc_bundle_id: event.target.value || null })}
+                      onChange={(event) => {
+                        const bundleId = event.target.value || null;
+                        const bundle = jdbcDrivers.find((driver) => driver.bundle_id === bundleId);
+                        const keepsClass = Boolean(
+                          editing.jdbc_driver_class
+                            && bundle?.driver_classes.includes(editing.jdbc_driver_class)
+                        );
+                        onEditingChange({
+                          ...editing,
+                          jdbc_bundle_id: bundleId,
+                          jdbc_url: suggestJdbcUrl(editing.jdbc_url, bundle),
+                          jdbc_driver_class: keepsClass ? editing.jdbc_driver_class : null
+                        });
+                      }}
                       required
                     >
-                      <option value="">{t.connectionDialog.jdbcDriverPlaceholder}</option>
+                      <option value="" disabled>{t.connectionDialog.jdbcDriverPlaceholder}</option>
                       {jdbcDrivers.map((driver) => (
                         <option key={driver.bundle_id} value={driver.bundle_id}>{driver.display_name} · {driver.source === "local" ? t.settings.localDriver : driver.maven_coordinate}</option>
                       ))}
                     </select>
                   </Field>
+                  <DriverClassField
+                    t={t}
+                    bundle={jdbcDrivers.find((driver) => driver.bundle_id === editing.jdbc_bundle_id)}
+                    value={editing.jdbc_driver_class ?? null}
+                    onChange={(value) => onEditingChange({ ...editing, jdbc_driver_class: value })}
+                  />
                   <Field label={t.connectionDialog.jdbcUrl} span>
                     <input
                       value={editing.jdbc_url ?? ""}
@@ -211,14 +285,15 @@ export function ConnectionDialog({
                   <Field label={t.connectionDialog.username}>
                     <input value={editing.username ?? ""} onChange={(event) => onEditingChange({ ...editing, username: event.target.value })} />
                   </Field>
-                  <Field label={t.connectionDialog.jdbcDriverClass}>
-                    <input
-                      value={editing.jdbc_driver_class ?? ""}
-                      onChange={(event) => onEditingChange({ ...editing, jdbc_driver_class: event.target.value || null })}
-                      placeholder={t.connectionDialog.jdbcDriverClassPlaceholder}
-                    />
-                  </Field>
-                  <p className="field-note span-all">{t.connectionDialog.jdbcPreviewNotice}</p>
+                  <PasswordField
+                    t={t}
+                    value={password}
+                    saved={Boolean(editing.credential_ref)}
+                    clearPassword={clearPassword}
+                    busy={busy}
+                    onChange={onPasswordChange}
+                    onClearChange={onClearPasswordChange}
+                  />
                 </>
               ) : (
                 <>
@@ -231,41 +306,30 @@ export function ConnectionDialog({
                   <Field label={t.connectionDialog.database}>
                     <input value={editing.database} onChange={(event) => onEditingChange({ ...editing, database: event.target.value })} required />
                   </Field>
-                  <Field label={t.connectionDialog.username}>
-                    <input value={editing.username ?? ""} onChange={(event) => onEditingChange({ ...editing, username: event.target.value })} />
-                  </Field>
-                  <Field label={t.connectionDialog.sslMode} span>
+                  <Field label={t.connectionDialog.sslMode}>
                     <select value={editing.ssl_mode ?? "prefer"} onChange={(event) => onEditingChange({ ...editing, ssl_mode: event.target.value })}>
                       <option value="disable">{t.connectionDialog.sslDisable}</option>
                       <option value="prefer">{t.connectionDialog.sslPrefer}</option>
                       <option value="require">{t.connectionDialog.sslRequire}</option>
                     </select>
                   </Field>
+                  <Field label={t.connectionDialog.username}>
+                    <input value={editing.username ?? ""} onChange={(event) => onEditingChange({ ...editing, username: event.target.value })} />
+                  </Field>
+                  <PasswordField
+                    t={t}
+                    value={password}
+                    saved={Boolean(editing.credential_ref)}
+                    clearPassword={clearPassword}
+                    busy={busy}
+                    onChange={onPasswordChange}
+                    onClearChange={onClearPasswordChange}
+                  />
                 </>
               )}
             </FormSection>
 
-            <FormSection title={t.connectionDialog.credentialsAndLimits}>
-              <Field label={t.connectionDialog.password}>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => onPasswordChange(event.target.value)}
-                  disabled={clearPassword}
-                  placeholder={editing.credential_ref ? t.connectionDialog.keepExistingPassword : t.connectionDialog.saveToVault}
-                />
-              </Field>
-              <div className="credential-action-field">
-                <button
-                  type="button"
-                  className={clsx("button ghost credential-clear-button", clearPassword && "pending")}
-                  disabled={!editing.credential_ref || busy || clearPassword}
-                  onClick={() => onClearPasswordChange(true)}
-                >
-                  <Trash2 size={15} />
-                  {t.connectionDialog.clearSavedCredential}
-                </button>
-              </div>
+            <FormSection title={t.connectionDialog.limits}>
               <Field label={t.connectionDialog.maxRows}>
                 <input type="number" min={1} max={5000} value={editing.max_rows} onChange={(event) => onEditingChange({ ...editing, max_rows: Number(event.target.value) })} />
               </Field>
@@ -278,9 +342,6 @@ export function ConnectionDialog({
               <Field label={t.connectionDialog.maxResultBytes}>
                 <input type="number" min={64} max={8192} step={64} value={Math.round(editing.max_result_bytes / 1024)} onChange={(event) => onEditingChange({ ...editing, max_result_bytes: Number(event.target.value) * 1024 })} />
               </Field>
-              <p className="field-note span-all">
-                {formatMessage(t.connectionDialog.currentCredential, { credential: editing.credential_ref ?? t.connectionDialog.credentialNotSaved })}
-              </p>
             </FormSection>
             </div>
 
@@ -298,6 +359,136 @@ export function ConnectionDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+function PasswordField({
+  t,
+  value,
+  saved,
+  clearPassword,
+  busy,
+  onChange,
+  onClearChange
+}: {
+  t: I18nMessages;
+  value: string;
+  saved: boolean;
+  clearPassword: boolean;
+  busy: boolean;
+  onChange: (value: string) => void;
+  onClearChange: (pending: boolean) => void;
+}) {
+  const placeholder = clearPassword
+    ? t.connectionDialog.clearPasswordPending
+    : saved ? t.connectionDialog.keepExistingPassword : t.connectionDialog.enterPassword;
+  const actionLabel = clearPassword ? t.connectionDialog.cancelClearCredential : t.connectionDialog.clearSavedCredential;
+
+  return (
+    <div className="field">
+      <span>{t.connectionDialog.password}</span>
+      <div className={clsx("credential-input-wrap", clearPassword && "pending")}>
+        <input
+          type="password"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={clearPassword}
+          placeholder={placeholder}
+          autoComplete="new-password"
+        />
+        {saved && (
+          <IconTooltip label={actionLabel}>
+            <button
+              type="button"
+              className="field-inline-icon credential-clear-icon"
+              aria-label={actionLabel}
+              disabled={busy}
+              onClick={() => onClearChange(!clearPassword)}
+            >
+              {clearPassword ? <RotateCcw size={14} /> : <Trash2 size={14} />}
+            </button>
+          </IconTooltip>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DriverClassField({
+  t,
+  bundle,
+  value,
+  onChange
+}: {
+  t: I18nMessages;
+  bundle: JdbcDriverBundle | undefined;
+  value: string | null;
+  onChange: (value: string | null) => void;
+}) {
+  const classes = bundle?.driver_classes ?? [];
+  const [manual, setManual] = useState(Boolean(value));
+
+  if (classes.length === 0) {
+    return (
+      <div className="field span-all">
+        <span>{t.connectionDialog.jdbcDriverClass}</span>
+        <input value={value ?? ""} onChange={(event) => onChange(event.target.value || null)} placeholder={t.connectionDialog.jdbcDriverClassPlaceholder} />
+        <p className="field-note">{t.connectionDialog.driverClassNotReported}</p>
+      </div>
+    );
+  }
+
+  if (classes.length > 1) {
+    return (
+      <div className="field span-all">
+        <span>{t.connectionDialog.jdbcDriverClass}</span>
+        <select value={value ?? ""} onChange={(event) => onChange(event.target.value || null)}>
+          <option value="">{t.connectionDialog.driverClassAutoOption}</option>
+          {classes.map((name) => (
+            <option key={name} value={name}>{name}</option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
+  const detected = classes[0];
+
+  if (!manual) {
+    return (
+      <div className="field span-all">
+        <span>{t.connectionDialog.jdbcDriverClass}</span>
+        <div className="readonly-row">
+          <code className="driver-class-name" title={detected}>{detected}</code>
+          <StatusPill tone="green" label={t.connectionDialog.driverClassAutoDetected} />
+          <button type="button" className="text-button" onClick={() => setManual(true)}>
+            {t.connectionDialog.driverClassManual}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="field span-all">
+      <span>{t.connectionDialog.jdbcDriverClass}</span>
+      <div className="field-inline-wrap">
+        <input value={value ?? ""} onChange={(event) => onChange(event.target.value || null)} placeholder={detected} />
+        <IconTooltip label={t.connectionDialog.driverClassRestoreAuto}>
+          <button
+            type="button"
+            className="field-inline-icon restore-icon"
+            aria-label={t.connectionDialog.driverClassRestoreAuto}
+            onClick={() => {
+              onChange(null);
+              setManual(false);
+            }}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </IconTooltip>
+      </div>
+    </div>
   );
 }
 

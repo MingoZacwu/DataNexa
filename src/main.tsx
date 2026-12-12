@@ -1,9 +1,27 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { WriteApprovalWindow } from "./features/approval/WriteApprovalWindow";
 import App from "./App";
-import { api } from "./lib/tauri";
+import { ConfigErrorPage } from "./features/errors/ConfigErrorPage";
+import { detectLocale, messages } from "./i18n";
+import { detectThemeMode, resolveTheme, systemTheme } from "./app/theme";
+import { api, isTauri } from "./lib/tauri";
+import type { ConfigLoadFailure } from "./types";
 import "./styles.css";
 import "./future-glass.css";
+import "./features/approval/write-approval.css";
+
+// Only the native window label selects the privileged approval UI. Browser
+// previews are local demonstrations and never call approval commands.
+const nativeLabel = isTauri ? getCurrentWindow().label : null;
+const nativeApproval = nativeLabel === "write-approval";
+const approvalPreview = nativeLabel === "write-approval-preview" || (!isTauri && new URLSearchParams(window.location.search).get("write-approval-preview") === "1");
+const approvalWindow = nativeApproval || approvalPreview;
+if (approvalWindow) {
+  document.documentElement.dataset.window = "write-approval";
+  document.documentElement.dataset.approvalPreview = String(approvalPreview);
+}
 
 const themeMode = (() => {
   const stored = window.localStorage.getItem("datanexa.theme");
@@ -22,17 +40,108 @@ document.documentElement.classList.toggle("dark", themeMode === "dark" || (theme
 // Forward global script errors and unhandled promise rejections to the Rust
 // debug log so runtime failures are captured even when no toast is shown.
 window.addEventListener("error", (event) => {
+  if (approvalWindow) return; // Approval values must never reach global logs.
   void api.logFrontendEvent("error", `${event.message} (${event.filename}:${event.lineno}:${event.colno})`);
 });
 window.addEventListener("unhandledrejection", (event) => {
+  if (approvalWindow) return; // Native errors can contain sensitive SQL values.
   const reason = event.reason instanceof Error
     ? `${event.reason.name}: ${event.reason.message}`
     : String(event.reason);
   void api.logFrontendEvent("unhandledrejection", reason);
 });
 
+/** Gate between boot and the workspace. A corrupt config.toml must never mount
+ * `App`: its effects would start snapshot polling and surface errors behind the
+ * recovery screen. */
+function Root() {
+  const [configError, setConfigError] = useState<ConfigLoadFailure | null | undefined>(undefined);
+
+  // `App` normally negotiates the native window material and reconciles the
+  // effective dark state with it, but it is not mounted while the recovery
+  // screen is up. Without this mirror the page can keep light tokens while the
+  // native material paints dark, which makes every label unreadable.
+  useEffect(() => {
+    const mode = detectThemeMode();
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyDark = (dark: boolean) => {
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    };
+
+    // Follow the OS while the preference is "system" and no native material
+    // has reported a theme yet.
+    const onSystemChange = () => {
+      if (mode === "system") applyDark(query.matches);
+    };
+
+    void api
+      .setWindowMaterialTheme(mode === "system" ? null : resolveTheme(mode, systemTheme()) === "dark")
+      .then(([nativeDark, materialEnabled]) => {
+        document.documentElement.dataset.systemMaterial = materialEnabled ? "enabled" : "fallback";
+        // The native surface decides the real appearance, so trust it over the
+        // webview media query whenever a material is actually in use.
+        if (materialEnabled) {
+          applyDark(nativeDark);
+        } else if (mode === "system") {
+          applyDark(query.matches);
+        }
+      })
+      .catch(() => {
+        document.documentElement.dataset.systemMaterial = "fallback";
+        if (mode === "system") applyDark(query.matches);
+      });
+
+    query.addEventListener("change", onSystemChange);
+    return () => query.removeEventListener("change", onSystemChange);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .bootStatus()
+      .then((status) => {
+        if (!cancelled) setConfigError(status.config_error ?? null);
+      })
+      .catch(() => {
+        // A boot status failure is not a configuration failure; let the
+        // workspace render and surface its own error instead of blocking.
+        if (!cancelled) setConfigError(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .bootStatus()
+      .then((status) => {
+        if (!cancelled) setConfigError(status.config_error ?? null);
+      })
+      .catch(() => {
+        // A boot status failure is not a configuration failure; let the
+        // workspace render and surface its own error instead of blocking.
+        if (!cancelled) setConfigError(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (configError === undefined) {
+    return null;
+  }
+  if (configError) {
+    return <ConfigErrorPage t={messages[detectLocale()]} error={configError} />;
+  }
+  return <App />;
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    {approvalWindow ? <WriteApprovalWindow previewMode={approvalPreview} /> : <Root />}
   </React.StrictMode>
 );

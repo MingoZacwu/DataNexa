@@ -1,7 +1,7 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import clsx from "clsx";
-import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
+import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import brandLogoUrl from "../resources/datanexa.png";
@@ -10,6 +10,8 @@ import type { Locale } from "./i18n";
 import { api, WRONG_PASSWORD_ERROR } from "./lib/tauri";
 import { useAppUpdater } from "./lib/updater";
 import type { AppSnapshot, AuditEvent, ConnectionConfig, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, PolicyCheckResult, ServerConfig, SettingsConfig } from "./types";
+import { WriteCenterView, type WriteDrafts } from "./features/write-center/WriteCenterView";
+import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName, writeToolsEnabled } from "./write-i18n";
 import { detectThemeMode, persistThemeMode, resolveTheme, systemTheme } from "./app/theme";
 import { hasSeenBackgroundRunTip, markBackgroundRunTip } from "./app/tips";
 import type { AuditFilters, EffectiveTheme, SettingsTab, ThemeMode, ToastMessage, ToastTone, View } from "./app/types";
@@ -48,6 +50,8 @@ const defaultConnection = (name: string): ConnectionConfig => ({
   name,
   type: "mysql",
   enabled: true,
+  write_enabled: false,
+  write_tables: [],
   database: "",
   host: "localhost",
   port: 3306,
@@ -67,6 +71,8 @@ function App() {
   const isMacos = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [activeView, setActiveView] = useState<View>("overview");
+  const [writeDrafts, setWriteDrafts] = useState<WriteDrafts>({});
+  const [writeConnectionId, setWriteConnectionId] = useState("");
   const [editing, setEditing] = useState<ConnectionConfig | null>(null);
   const [password, setPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
@@ -414,6 +420,26 @@ function App() {
       window.clearTimeout(mcpActivityTimerRef.current);
       mcpActivityTimerRef.current = undefined;
       window.clearTimeout(refreshTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
+    let timer: number | undefined;
+    void listen("write-approval-changed", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refresh({ quiet: true }), 120);
+    }).then((dispose) => {
+      if (cancelled) dispose();
+      else unlisten = dispose;
+    }).catch(() => {
+      // The regular summary-only snapshot poll remains available.
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -1077,16 +1103,20 @@ function App() {
     }
   }
 
-  async function setToolEnabled(name: string, enabled: boolean) {
+  async function setToolEnabled(name: string, enabled: boolean, options?: { silent?: boolean }) {
     beginBusy("tools");
     try {
       applySnapshot(await api.setMcpToolEnabled(name, enabled));
-      pushToast(
-        formatMessage(enabled ? t.toast.toolEnabled : t.toast.toolDisabled, {
-          tool: toolDisplayName(t, name)
-        }),
-        "info"
-      );
+      if (!options?.silent) {
+        pushToast(
+          formatMessage(enabled ? t.toast.toolEnabled : t.toast.toolDisabled, {
+            // The three write tools move together, so the toast names the group
+            // rather than whichever tool carried the click.
+            tool: isWriteTool(name) ? writeMessages[locale].title : writeToolName(locale, name) ?? toolDisplayName(t, name)
+          }),
+          "info"
+        );
+      }
     } catch (error) {
       showError(error);
     } finally {
@@ -1112,6 +1142,7 @@ function App() {
   const enabledConnections = connections.filter((connection) => connection.enabled).length;
   const serverEndpoint = snapshot?.server_status.endpoint ?? "http://127.0.0.1:17321/mcp";
   const requireToken = snapshot?.config.server.require_token ?? true;
+  const writeToolsOn = snapshot ? writeToolsEnabled(snapshot.tools) : false;
   const recentEvents = snapshot?.audit_events.slice(0, 8) ?? [];
   const availableUpdateVersion = updater.state.kind === "available" ? updater.state.version : null;
   const showUpdateReminder = availableUpdateVersion !== null && dismissedUpdateVersion !== availableUpdateVersion;
@@ -1146,6 +1177,7 @@ function App() {
               <NavButton icon={<Database />} label={t.nav.connections} active={activeView === "connections"} onClick={() => setActiveView("connections")} />
               <NavButton icon={<Wrench />} label={t.nav.tools} active={activeView === "tools"} onClick={() => setActiveView("tools")} />
               <NavButton icon={<ShieldCheck />} label={t.access.title} active={activeView === "access"} onClick={() => setActiveView("access")} />
+              <NavButton icon={<PenLine />} label={t.nav["write-center"]} active={activeView === "write-center"} onClick={() => setActiveView("write-center")} />
               <NavButton icon={<Logs />} label={t.nav.audit} active={activeView === "audit"} onClick={() => setActiveView("audit")} />
               <NavButton icon={<Settings />} label={t.nav.settings} active={activeView === "settings"} onClick={() => setActiveView("settings")} />
               <span className="nav-divider" aria-hidden="true" />
@@ -1200,6 +1232,7 @@ function App() {
             <header className="topbar">
               <div className="page-title-block">
                 <h1>{viewTitle(t, activeView)}</h1>
+                {activeView === "write-center" && <span className="page-title-badge">{writeMessages[locale].titleBadge}</span>}
               </div>
               <div className="top-actions">
                 {snapshot && activeView === "audit" && (
@@ -1224,6 +1257,21 @@ function App() {
                   <div className="top-icon-actions">
                     <LanguageSwitcher t={t} locale={locale} disabled={isBusy("settings")} onChange={(next) => void changeLocale(next)} />
                   </div>
+                )}
+                {snapshot && activeView === "write-center" && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={writeToolsOn}
+                    aria-label={writeMessages[locale].gateToggle}
+                    className={clsx("write-top-switch", writeToolsOn && "on")}
+                    disabled={isBusy("tools")}
+                    // The switch itself shows the state; a toast would only
+                    // cover the control it came from.
+                    onClick={() => void setToolEnabled(WRITE_GROUP_TOOL, !writeToolsOn, { silent: true })}
+                  >
+                    <span className="write-top-switch-lever" aria-hidden="true"><i /></span>
+                  </button>
                 )}
                 {activeView !== "help" && (
                   <div className={clsx("top-icon-actions", activeView === "connections" && emergencyDisconnect && "emergency-active")}>
@@ -1280,6 +1328,7 @@ function App() {
                 {activeView === "overview" && (
                   <OverviewView
                     t={t}
+                    locale={locale}
                     snapshot={snapshot}
                     enabledConnections={enabledConnections}
                     recentEvents={recentEvents}
@@ -1304,6 +1353,8 @@ function App() {
                 {activeView === "connections" && (
                   <ConnectionsView
                     t={t}
+                    locale={locale}
+                    onOpenWriteCenter={(id) => { setWriteConnectionId(id); setActiveView("write-center"); }}
                     connections={connections}
                     busy={isBusy("connections") || emergencyDisconnect}
                     onEdit={openExistingConnection}
@@ -1315,9 +1366,10 @@ function App() {
                     onCopyName={(name) => void copyConnectionName(name)}
                   />
                 )}
-                {activeView === "access" && <AccessControlView t={t} tokens={snapshot.access_tokens} connections={connections} tools={snapshot.tools} requireToken={requireToken} busy={isBusy("access")} selectedId={selectedTokenId} onSelectedIdChange={setSelectedTokenId} createRequest={createTokenRequest} onCreateRequestHandled={() => setCreateTokenRequest(0)} onEnableAuthentication={() => void enableTokenAuthentication()} onCreate={createAccessToken} onRename={renameAccessToken} onToggle={(id, enabled) => void updateAccess(() => api.setAccessTokenEnabled(id, enabled), enabled ? t.access.tokenEnabled : t.access.tokenDisabled)} onRotate={rotateAccessToken} onDelete={deleteAccessToken} onCopyPrompt={(id) => void copyPromptForToken(id)} onConnectionAllowed={(tokenId, connectionId, allowed) => void updateAccess(() => api.setTokenConnectionAllowed(tokenId, connectionId, allowed), t.access.permissionUpdated)} onToolAllowed={(tokenId, toolName, allowed) => void updateAccess(() => api.setTokenToolAllowed(tokenId, toolName, allowed), t.access.permissionUpdated)} />}
-                {activeView === "tools" && <ToolsView t={t} tools={snapshot.tools} busy={isBusy("tools")} onToggle={setToolEnabled} />}
-                {activeView === "audit" && <AuditView t={t} events={snapshot.audit_events} tokens={snapshot.access_tokens} tools={snapshot.tools} connections={snapshot.config.connections} filters={auditFilters} onFiltersChange={setAuditFilters} filterOpen={auditFilterOpen} onFilterOpenChange={setAuditFilterOpen} onSelect={setSelectedAudit} />}
+                {activeView === "access" && <AccessControlView t={t} locale={locale} tokens={snapshot.access_tokens} connections={connections} tools={snapshot.tools} requireToken={requireToken} busy={isBusy("access")} selectedId={selectedTokenId} onSelectedIdChange={setSelectedTokenId} createRequest={createTokenRequest} onCreateRequestHandled={() => setCreateTokenRequest(0)} onEnableAuthentication={() => void enableTokenAuthentication()} onCreate={createAccessToken} onRename={renameAccessToken} onToggle={(id, enabled) => void updateAccess(() => api.setAccessTokenEnabled(id, enabled), enabled ? t.access.tokenEnabled : t.access.tokenDisabled)} onRotate={rotateAccessToken} onDelete={deleteAccessToken} onCopyPrompt={(id) => void copyPromptForToken(id)} onConnectionAllowed={(tokenId, connectionId, allowed) => void updateAccess(() => api.setTokenConnectionAllowed(tokenId, connectionId, allowed), t.access.permissionUpdated)} onToolAllowed={(tokenId, toolName, allowed) => void updateAccess(() => api.setTokenToolAllowed(tokenId, toolName, allowed), t.access.permissionUpdated)} />}
+                {activeView === "tools" && <ToolsView t={t} locale={locale} tools={snapshot.tools} busy={isBusy("tools")} onToggle={setToolEnabled} />}
+                {activeView === "audit" && <AuditView t={t} locale={locale} events={snapshot.audit_events} tokens={snapshot.access_tokens} tools={snapshot.tools} connections={snapshot.config.connections} filters={auditFilters} onFiltersChange={setAuditFilters} filterOpen={auditFilterOpen} onFilterOpenChange={setAuditFilterOpen} onSelect={setSelectedAudit} />}
+                {activeView === "write-center" && <WriteCenterView locale={locale} snapshot={snapshot} drafts={writeDrafts} onDraftsChange={setWriteDrafts} selectedId={writeConnectionId} onSelectedIdChange={setWriteConnectionId} onSnapshot={applySnapshot} onOpenAccess={() => setActiveView("access")} />}
                 {activeView === "settings" && (
                   <SettingsView
                     t={t}
@@ -1397,7 +1449,7 @@ function App() {
           onSubmit={saveConnection}
           onClose={() => setEditing(null)}
         />
-        <AuditDetailDialog t={t} event={selectedAudit} onClose={() => setSelectedAudit(null)} />
+        <AuditDetailDialog t={t} locale={locale} event={selectedAudit ? snapshot?.audit_events.find((event) => event.id === selectedAudit.id) ?? null : null} onClose={() => setSelectedAudit(null)} />
         {importRequest ? (
           <EncryptionPasswordDialog
             t={t}

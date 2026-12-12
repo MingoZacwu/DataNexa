@@ -1,10 +1,19 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+/// Describes why the persisted configuration could not be loaded. The
+/// application still starts with defaults so the front end can render a
+/// recovery screen instead of exiting without any window.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfigLoadFailure {
+    pub message: String,
+    pub path: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -73,11 +82,36 @@ pub struct SettingsConfig {
     pub debug_logging_enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToolConfig {
     pub name: String,
-    #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+impl<'de> Deserialize<'de> for ToolConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Input {
+            name: String,
+            enabled: Option<bool>,
+        }
+        let input = Input::deserialize(deserializer)?;
+        Ok(Self {
+            enabled: input
+                .enabled
+                .unwrap_or_else(|| default_tool_enabled(&input.name)),
+            name: input.name,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WriteTable {
+    pub schema: String,
+    pub table: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +155,10 @@ pub struct ConnectionConfig {
     pub max_connections: u32,
     #[serde(default = "default_max_result_bytes")]
     pub max_result_bytes: usize,
+    #[serde(default)]
+    pub write_enabled: bool,
+    #[serde(default)]
+    pub write_tables: Vec<WriteTable>,
 }
 
 pub struct ConfigStore {
@@ -157,6 +195,57 @@ impl ConfigStore {
         let mut candidate = config.clone();
         candidate.normalize_and_validate()?;
         atomic_write(&self.path, toml::to_string_pretty(&candidate)?.as_bytes())
+    }
+
+    /// Absolute path of the persisted configuration file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Copies the unreadable configuration next to itself before a reset so the
+    /// user can still recover hand-written content. Returns `None` when there
+    /// is no file to preserve (for example an unreadable directory entry).
+    pub fn backup_corrupt(&self) -> anyhow::Result<Option<PathBuf>> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("configuration path has no parent directory"))?;
+        let stem = self
+            .path
+            .file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| "config".to_string());
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+
+        // A second reset within the same second must not overwrite the first
+        // backup, so fall back to a numeric suffix.
+        for attempt in 0..100 {
+            let name = if attempt == 0 {
+                format!("{stem}.corrupt-{stamp}.toml")
+            } else {
+                format!("{stem}.corrupt-{stamp}-{attempt}.toml")
+            };
+            let candidate = parent.join(name);
+            if candidate.exists() {
+                continue;
+            }
+            fs::copy(&self.path, &candidate)?;
+            return Ok(Some(candidate));
+        }
+        Err(anyhow::anyhow!(
+            "unable to allocate a unique backup file name"
+        ))
+    }
+
+    /// Replaces the persisted configuration with defaults. Only called after a
+    /// failed load, and only after the caller has backed the original up.
+    pub fn reset_to_default(&self) -> anyhow::Result<AppConfig> {
+        let config = AppConfig::default();
+        self.save(&config)?;
+        Ok(config)
     }
 
     #[cfg(test)]
@@ -312,7 +401,16 @@ fn normalize_settings(settings: &mut SettingsConfig) {
     settings.auto_circuit_breaker_threshold = settings.auto_circuit_breaker_threshold.clamp(1, 50);
 }
 
-pub const MCP_TOOL_NAMES: [&str; 7] = [
+pub const WRITE_SUBMIT_TOOL: &str = "datanexa_submit_write";
+pub const WRITE_STATUS_TOOL: &str = "datanexa_get_write_status";
+pub const WRITE_TARGETS_TOOL: &str = "datanexa_list_write_targets";
+
+/// The restricted-write tools only work as a set: submit a write, discover its
+/// targets, and poll its status. Enabling or disabling any one of them applies
+/// to the whole group.
+pub const WRITE_TOOL_NAMES: [&str; 3] = [WRITE_SUBMIT_TOOL, WRITE_STATUS_TOOL, WRITE_TARGETS_TOOL];
+
+pub const MCP_TOOL_NAMES: [&str; 10] = [
     "datanexa_list_connections",
     "datanexa_get_schema",
     "datanexa_describe_table",
@@ -320,10 +418,21 @@ pub const MCP_TOOL_NAMES: [&str; 7] = [
     "datanexa_execute_readonly_sql",
     "datanexa_explain_sql",
     "datanexa_policy_check",
+    WRITE_SUBMIT_TOOL,
+    WRITE_STATUS_TOOL,
+    WRITE_TARGETS_TOOL,
 ];
+
+pub fn default_tool_enabled(name: &str) -> bool {
+    is_known_tool(name) && !is_write_tool(name)
+}
 
 pub fn is_known_tool(name: &str) -> bool {
     MCP_TOOL_NAMES.contains(&name)
+}
+
+pub fn is_write_tool(name: &str) -> bool {
+    WRITE_TOOL_NAMES.contains(&name)
 }
 
 pub fn is_tool_enabled(tools: &[ToolConfig], name: &str) -> bool {
@@ -331,7 +440,18 @@ pub fn is_tool_enabled(tools: &[ToolConfig], name: &str) -> bool {
         .iter()
         .find(|tool| tool.name == name)
         .map(|tool| tool.enabled)
-        .unwrap_or_else(|| is_known_tool(name))
+        .unwrap_or_else(|| default_tool_enabled(name))
+}
+
+/// Applies a Tools-page toggle. Toggling any restricted-write tool changes the
+/// whole group, because the capability is unusable when one leg is missing.
+pub fn set_tool_enabled(tools: &mut [ToolConfig], name: &str, enabled: bool) {
+    let group = is_write_tool(name);
+    for tool in tools.iter_mut() {
+        if tool.name == name || (group && is_write_tool(&tool.name)) {
+            tool.enabled = enabled;
+        }
+    }
 }
 
 pub fn normalize_tool_configs(tools: &mut Vec<ToolConfig>) {
@@ -343,9 +463,22 @@ pub fn normalize_tool_configs(tools: &mut Vec<ToolConfig>) {
         if !tools.iter().any(|tool| tool.name == name) {
             tools.push(ToolConfig {
                 name: name.to_string(),
-                enabled: true,
+                enabled: default_tool_enabled(name),
             });
         }
+    }
+
+    // The group is usable only when every write tool is on. A hand-edited or
+    // legacy config with a partial set is normalized to "off", which keeps the
+    // conservative default and matches the single switch on the Tools page.
+    let write_enabled = WRITE_TOOL_NAMES.iter().all(|name| {
+        tools
+            .iter()
+            .find(|tool| tool.name == *name)
+            .is_some_and(|tool| tool.enabled)
+    });
+    for tool in tools.iter_mut().filter(|tool| is_write_tool(&tool.name)) {
+        tool.enabled = write_enabled;
     }
 }
 
@@ -354,7 +487,7 @@ fn default_tool_configs() -> Vec<ToolConfig> {
         .iter()
         .map(|name| ToolConfig {
             name: (*name).to_string(),
-            enabled: true,
+            enabled: default_tool_enabled(name),
         })
         .collect()
 }
@@ -457,6 +590,47 @@ fn normalize_connection(connection: &mut ConnectionConfig) -> anyhow::Result<()>
     }
     if connection.name.is_empty() {
         return Err(anyhow::anyhow!("connection name is required"));
+    }
+    if connection.kind == DbKind::Jdbc {
+        connection.write_enabled = false;
+        connection.write_tables.clear();
+    }
+    if connection.write_tables.len() > 64 {
+        return Err(anyhow::anyhow!(
+            "at most 64 writable tables may be configured"
+        ));
+    }
+    let mut write_tables = HashSet::new();
+    for target in &mut connection.write_tables {
+        target.schema = target.schema.trim().to_string();
+        target.table = target.table.trim().to_string();
+        // Names come from server metadata. They only have to be quotable and
+        // bounded here; refusing non-ASCII names would reject valid tables.
+        let valid = |value: &str| {
+            !value.is_empty()
+                && value.chars().count() <= 128
+                && !value.chars().any(|character| character.is_control())
+        };
+        if !valid(&target.schema) || !valid(&target.table) {
+            return Err(anyhow::anyhow!(
+                "writable table schema and name must be non-empty identifiers"
+            ));
+        }
+        if connection.kind == DbKind::Sqlite && target.schema != "main" {
+            return Err(anyhow::anyhow!(
+                "SQLite writes only support the main schema"
+            ));
+        }
+        if target.target_id.as_ref().is_some_and(|id| {
+            id.len() != 67
+                || !id.starts_with("wt_")
+                || !id[3..].bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            return Err(anyhow::anyhow!("invalid writable target identity"));
+        }
+        if !write_tables.insert((target.schema.clone(), target.table.clone())) {
+            return Err(anyhow::anyhow!("duplicate writable table"));
+        }
     }
 
     match connection.kind {
@@ -646,6 +820,8 @@ require_token = true
             query_timeout_ms: 1_000,
             max_connections: 1,
             max_result_bytes: default_max_result_bytes(),
+            write_enabled: false,
+            write_tables: Vec::new(),
         });
         assert!(config.normalize_and_validate().is_err());
 
@@ -653,6 +829,75 @@ require_token = true
         config
             .normalize_and_validate()
             .expect("matching credential reference is valid");
+    }
+
+    #[test]
+    fn write_tools_are_enabled_and_disabled_as_one_group() {
+        let mut config = AppConfig::default();
+        for name in WRITE_TOOL_NAMES {
+            assert!(
+                !is_tool_enabled(&config.tools, name),
+                "the write group starts off"
+            );
+        }
+
+        set_tool_enabled(&mut config.tools, WRITE_TARGETS_TOOL, true);
+        config.normalize();
+        for name in WRITE_TOOL_NAMES {
+            assert!(
+                is_tool_enabled(&config.tools, name),
+                "{name} follows the group"
+            );
+        }
+
+        // A partially written config is normalized conservatively: one leg off
+        // means the capability is unusable, so the whole group is off.
+        config
+            .tools
+            .iter_mut()
+            .find(|tool| tool.name == WRITE_STATUS_TOOL)
+            .expect("status tool is present")
+            .enabled = false;
+        config.normalize();
+        for name in WRITE_TOOL_NAMES {
+            assert!(
+                !is_tool_enabled(&config.tools, name),
+                "{name} turns off with the group"
+            );
+        }
+    }
+
+    #[test]
+    fn toggling_any_write_tool_applies_to_the_whole_group() {
+        let mut config = AppConfig::default();
+        for name in WRITE_TOOL_NAMES {
+            set_tool_enabled(&mut config.tools, name, true);
+            for sibling in WRITE_TOOL_NAMES {
+                assert!(
+                    is_tool_enabled(&config.tools, sibling),
+                    "{sibling} is on after toggling {name} on"
+                );
+            }
+            set_tool_enabled(&mut config.tools, name, false);
+            for sibling in WRITE_TOOL_NAMES {
+                assert!(
+                    !is_tool_enabled(&config.tools, sibling),
+                    "{sibling} is off after toggling {name} off"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_write_tools_stay_independent() {
+        let mut config = AppConfig::default();
+        set_tool_enabled(&mut config.tools, "datanexa_execute_readonly_sql", false);
+        config.normalize();
+        assert!(!is_tool_enabled(
+            &config.tools,
+            "datanexa_execute_readonly_sql"
+        ));
+        assert!(is_tool_enabled(&config.tools, "datanexa_policy_check"));
     }
 
     #[test]
