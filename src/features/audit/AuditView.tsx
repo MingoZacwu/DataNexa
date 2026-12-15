@@ -11,6 +11,7 @@ import { auditReasonText, auditStatusFilterMatches, auditWriteStatusGroupLabel, 
 import { writeMessages, writeToolName } from "../../write-i18n";
 
 const AUDIT_PAGE_SIZE = 50;
+const DELETED_SOURCE_FILTER = "__deleted__";
 
 function parseAuditDate(value: string, endOfDay = false) {
   const normalized = value.trim().replace(/[年月]/g, "-").replace(/日$/, "").replace(/\//g, "-");
@@ -92,9 +93,12 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
     const date = new Date(event.timestamp);
     const tokenKey = event.token_id ?? event.access_source;
     const statusMatches = auditStatusFilterMatches(filters.status, event);
+    const sourceMatches = filters.token === DELETED_SOURCE_FILTER
+      ? event.token_deleted
+      : !filters.token || tokenKey === filters.token;
     return (!from || date >= from) && (!to || date <= to) && (!filters.tool || event.tool === filters.tool)
       && (!filters.connection || (event.connection_id ?? "") === filters.connection)
-      && statusMatches && (!filters.token || tokenKey === filters.token);
+      && statusMatches && sourceMatches;
   });
   const totalPages = Math.max(1, Math.ceil(filteredEvents.length / AUDIT_PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -137,7 +141,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
             pageEvents.map((event) => (
               <button type="button" className="audit-row audit-button" key={event.id} onClick={() => onSelect(event)}>
                 <span>{new Date(event.timestamp).toLocaleString(locale)}</span>
-                <span>{auditTokenListLabel(t, locale, event)}</span>
+                <AuditSource t={t} event={event} />
                 <span title={auditToolLabel(t, locale, event.tool)}>{event.operation ? `${event.operation.toUpperCase()} · ` : ""}{auditToolLabel(t, locale, event.tool)}</span>
                 <span title={[event.connection_name ?? event.connection_id, auditTarget(event)].filter(Boolean).join(" · ")}>{event.connection_name ?? event.connection_id ?? "—"}</span>
                 <span title={auditStatusLabel(t, event, locale)}>
@@ -185,7 +189,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
                 <optgroup label={t.audit.statusAccessGroup}>{(["allowed", "denied", "error", "timeout", "truncated"] as AuditEvent["status"][]).map((status) => <option key={status} value={status}>{statusLabel(t, status)}</option>)}</optgroup>
                 <optgroup label={t.audit.statusWriteGroup}>{auditWriteStatusGroups.map((group) => <option key={group.value} value={group.value}>{auditWriteStatusGroupLabel(locale, group.value)}</option>)}</optgroup>
               </select></label>
-              <label><span>{t.audit.requestSource}</span><select value={draftFilters.token} onChange={(event) => setDraftFilters({ ...draftFilters, token: event.target.value })}><option value="">{t.audit.all}</option>{auditTokenOptions(t, locale, tokens, events).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              <label><span>{t.audit.requestSource}</span><select value={draftFilters.token} onChange={(event) => setDraftFilters({ ...draftFilters, token: event.target.value })}><option value="">{t.audit.all}</option>{auditTokenOptions(t, tokens, events).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             </div>
             {invalidDateRange && <p className="audit-filter-error">{t.audit.invalidDateRange}</p>}
             <div className="dialog-actions"><button type="button" className="button ghost" onClick={() => onFilterOpenChange(false)}>{t.common.cancel}</button><button type="button" className="button primary" disabled={invalidDateRange} onClick={() => { onFiltersChange(draftFilters); setPage(1); onFilterOpenChange(false); }}>{t.audit.applyFilter}</button></div>
@@ -221,7 +225,10 @@ export function AuditDetailDialog({ t, locale, event, onClose }: { t: I18nMessag
               </div>
 
               <dl className="detail-grid">
-                <div><dt>{t.audit.requestSource}</dt><dd>{auditTokenLabel(t, locale, event)}</dd></div>
+                <div>
+                  <dt className="audit-source-label">{t.audit.requestSource}<AuditSourceBadge t={t} event={event} /></dt>
+                  <dd><AuditSource t={t} event={event} variant="detail" /></dd>
+                </div>
                 <div>
                   <dt>{t.audit.tool}</dt>
                   <dd>{auditToolLabel(t, locale, event.tool)}</dd>
@@ -318,37 +325,108 @@ function accessSourceLabel(t: I18nMessages, source: string) {
   return source;
 }
 
-function auditTokenLabel(t: I18nMessages, locale: Locale, event: AuditEvent) {
-  if (event.access_source === "plugin_api") return auditTokenListLabel(t, locale, event);
-  if (!event.token_id) return accessSourceLabel(t, event.access_source);
-  const shortId = event.token_id.replace(/-/g, "").slice(0, 8).toUpperCase();
-  const name = event.token_name ?? shortId;
-  const identity = name === shortId ? name : `${name} (${shortId})`;
-  return event.token_deleted ? `${identity} (${t.access.deletedSuffix})` : identity;
+type AuditSourceKind = "token" | "plugin" | "system" | "legacy" | "unauthenticated";
+
+type AuditSourceInfo = {
+  kind: AuditSourceKind;
+  badge: string;
+  name: string | null;
+  fullName: string | null;
+  tooltip: string;
+  deleted: boolean;
+};
+
+/** Plugin audit names are stored as "<agent> / <plugin>". */
+function splitPluginName(tokenName?: string | null) {
+  if (!tokenName) return { pluginName: null, agentName: null };
+  const separator = tokenName.indexOf(" / ");
+  if (separator < 0) return { pluginName: tokenName, agentName: null };
+  return {
+    pluginName: tokenName.slice(separator + 3) || null,
+    agentName: tokenName.slice(0, separator) || null
+  };
 }
 
-function auditTokenListLabel(t: I18nMessages, locale: Locale, event: AuditEvent) {
+function auditSourceInfo(t: I18nMessages, event: AuditEvent): AuditSourceInfo {
+  const deleted = event.token_deleted;
   if (event.access_source === "plugin_api") {
-    const label = locale === "zh-CN" ? "插件" : "Plugin";
-    const identity = event.token_name ?? event.token_id?.replace(/^plugin:/, "").slice(0, 8);
-    const text = identity ? `${label} · ${identity}` : label;
-    return event.token_deleted ? `${text} (${t.access.deletedSuffix})` : text;
+    const { pluginName, agentName } = splitPluginName(event.token_name);
+    const agentLabel = agentName ? formatMessage(t.audit.pluginWithAgent, { agent: agentName }) : null;
+    const fullName = pluginName && agentLabel ? `${pluginName} (${agentLabel})` : pluginName ?? agentLabel;
+    const tooltip = [agentName, pluginName].filter(Boolean).join(" / ") || t.audit.sourcePlugin;
+    return {
+      kind: "plugin",
+      badge: t.audit.sourcePlugin,
+      name: pluginName ?? agentLabel,
+      fullName,
+      tooltip: deleted ? `${tooltip} (${t.access.deletedSuffix})` : tooltip,
+      deleted
+    };
   }
-  if (!event.token_id) return accessSourceLabel(t, event.access_source);
-  const name = event.token_name ?? event.token_id.replace(/-/g, "").slice(0, 8).toUpperCase();
-  return event.token_deleted ? `${name} (${t.access.deletedSuffix})` : name;
+  if (event.token_id) {
+    const name = event.token_name || null;
+    const tooltip = [name ?? t.audit.sourceToken, deleted ? `(${t.access.deletedSuffix})` : null].filter(Boolean).join(" ");
+    return {
+      kind: "token",
+      badge: t.audit.sourceToken,
+      name,
+      fullName: name,
+      tooltip,
+      deleted
+    };
+  }
+  const label = accessSourceLabel(t, event.access_source);
+  const kind: AuditSourceKind = event.access_source === "system" ? "system" : event.access_source === "legacy" ? "legacy" : "unauthenticated";
+  return {
+    kind,
+    badge: kind === "system" ? t.audit.sourceSystem : kind === "legacy" ? t.audit.sourceLegacy : t.audit.sourceUnauthenticated,
+    name: null,
+    fullName: null,
+    tooltip: label,
+    deleted
+  };
 }
 
-function auditTokenOptions(t: I18nMessages, locale: Locale, tokens: AccessTokenInfo[], events: AuditEvent[]) {
+function AuditSourceBadge({ t, event }: { t: I18nMessages; event: AuditEvent }) {
+  const source = auditSourceInfo(t, event);
+  return <span className={clsx("source-badge", source.kind)}>{source.badge}</span>;
+}
+
+function AuditSource({ t, event, variant = "list" }: { t: I18nMessages; event: AuditEvent; variant?: "list" | "detail" }) {
+  const source = auditSourceInfo(t, event);
+  const label = variant === "detail" ? source.fullName : source.name;
+  return (
+    <span className={clsx("audit-source", source.deleted && "deleted")} title={source.tooltip}>
+      {variant === "list" && <span className={clsx("source-badge", source.kind)}>{source.badge}</span>}
+      {label && <span className="audit-source-name">{label}</span>}
+      {source.deleted && <span className="audit-source-deleted">{t.access.deletedSuffix}</span>}
+      {variant === "detail" && !source.fullName && !source.deleted && <span className="audit-source-name muted">—</span>}
+    </span>
+  );
+}
+
+function auditTokenOptions(t: I18nMessages, tokens: AccessTokenInfo[], events: AuditEvent[]) {
   const options = new Map<string, string>();
   for (const token of tokens) {
-    const shortId = token.id.replace(/-/g, "").slice(0, 8).toUpperCase();
-    options.set(token.id, `${token.name} (${shortId})`);
+    options.set(token.id, token.name);
   }
+  let hasDeleted = false;
   for (const event of events) {
+    // Deleted tokens and plugins are grouped into a single option so the list
+    // stays short while their audit history is still reachable.
+    if (event.token_deleted) {
+      hasDeleted = true;
+      continue;
+    }
     const value = event.token_id ?? event.access_source;
-    const label = (event.token_id || event.access_source === "plugin_api") ? auditTokenLabel(t, locale, event) : accessSourceLabel(t, event.access_source);
-    if (!options.has(value)) options.set(value, label);
+    if (options.has(value)) continue;
+    const source = auditSourceInfo(t, event);
+    const label = source.kind === "system" || source.kind === "legacy" || source.kind === "unauthenticated"
+      ? source.tooltip
+      : source.fullName ?? source.badge;
+    options.set(value, label);
   }
-  return [...options].map(([value, label]) => ({ value, label }));
+  const result = [...options].map(([value, label]) => ({ value, label }));
+  if (hasDeleted) result.push({ value: DELETED_SOURCE_FILTER, label: t.audit.deletedSources });
+  return result;
 }

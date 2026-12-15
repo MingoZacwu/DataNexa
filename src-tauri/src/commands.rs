@@ -2154,6 +2154,7 @@ async fn snapshot(state: &Arc<AppState>) -> anyhow::Result<AppSnapshot> {
             // Resolve the stored grant ID to its current name, including for older events.
             if let Some(grant) = event.token_id.as_deref().and_then(|id| state.plugin_access.get(id)) {
                 event.token_name = Some(format!("{} / {}", grant.agent_name, grant.plugin_name));
+                event.token_deleted = grant.is_deleted();
                 event.token_enabled = grant.is_active();
             } else if state.plugin_access.is_available() && event.token_id.is_some() {
                 event.token_deleted = true;

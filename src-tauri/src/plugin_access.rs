@@ -55,6 +55,12 @@ impl PluginGrant {
     pub fn is_active(&self) -> bool {
         self.status == "active" && self.expires_at > Utc::now()
     }
+
+    /// Deleted grants are kept as name-only tombstones so audit history can
+    /// still resolve the plugin that produced an event.
+    pub fn is_deleted(&self) -> bool {
+        self.status == "revoked"
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -272,10 +278,15 @@ impl PluginAccess {
             "invalid plugin grant store"
         );
         // Previously revoked grants have no usable credentials or permissions.
-        // Remove them from the grant store without touching the audit trail.
-        let count = grants.len();
-        grants.retain(|_, stored| stored.grant.status != "revoked");
-        if grants.len() != count {
+        // Keep them as name-only tombstones without touching the audit trail.
+        let mut scrubbed = false;
+        for stored in grants
+            .values_mut()
+            .filter(|stored| stored.grant.is_deleted())
+        {
+            scrubbed |= scrub_deleted_grant(stored);
+        }
+        if scrubbed {
             save(&path, &grants)?;
         }
         Ok(Self {
@@ -359,6 +370,7 @@ impl PluginAccess {
         let mut visible = store
             .grants
             .values()
+            .filter(|stored| !stored.grant.is_deleted())
             .map(|stored| {
                 let mut grant = stored.grant.clone();
                 if grant.expires_at <= Utc::now() {
@@ -581,6 +593,9 @@ impl PluginAccess {
         if let GrantUpdate::Rename { mut name } = action {
             normalize(&mut name, 80)?;
             let stored = grants.get_mut(id).ok_or_else(|| error("not_found"))?;
+            if stored.grant.is_deleted() {
+                return Err(error("not_found"));
+            }
             if name != stored.grant.plugin_name {
                 stored.grant.plugin_name = name;
                 self.persist(&grants)?;
@@ -589,8 +604,12 @@ impl PluginAccess {
             return Ok(());
         }
         let deleted_authorization = if matches!(action, GrantUpdate::Delete) {
-            let deleted = grants.remove(id).ok_or_else(|| error("not_found"))?;
-            Some(deleted.authorization_id)
+            let deleted = grants.get_mut(id).ok_or_else(|| error("not_found"))?;
+            if deleted.grant.is_deleted() {
+                return Err(error("not_found"));
+            }
+            scrub_deleted_grant(deleted);
+            Some(deleted.authorization_id.clone())
         } else {
             Self::apply_permissions(&mut grants, id, action)?;
             None
@@ -732,6 +751,28 @@ fn set_member(values: &mut Vec<String>, value: String, present: bool) {
     } else {
         values.retain(|existing| existing != &value);
     }
+}
+
+/// Turns a grant into a tombstone: the identity stays for audit attribution,
+/// while credentials and permissions are discarded. Returns whether it changed.
+fn scrub_deleted_grant(stored: &mut StoredGrant) -> bool {
+    let already_scrubbed = stored.grant.is_deleted()
+        && stored.digest == [0; 32]
+        && !stored.grant.logs_allowed
+        && stored.grant.denied_connections.is_empty()
+        && stored.grant.denied_tools.is_empty()
+        && stored.grant.write_grants.is_empty();
+    if already_scrubbed {
+        return false;
+    }
+    stored.grant.status = "revoked".into();
+    stored.grant.revision = stored.grant.revision.saturating_add(1);
+    stored.grant.denied_connections.clear();
+    stored.grant.denied_tools.clear();
+    stored.grant.write_grants.clear();
+    stored.grant.logs_allowed = false;
+    stored.digest = [0; 32];
+    true
 }
 
 fn save(path: &Path, grants: &BTreeMap<String, StoredGrant>) -> anyhow::Result<()> {

@@ -3348,7 +3348,7 @@ pre {
 
 .audit-row {
   display: grid;
-  grid-template-columns: 145px minmax(110px, .75fr) minmax(150px, 1fr) minmax(130px, .8fr) 82px minmax(170px, 1.1fr);
+  grid-template-columns: 145px minmax(170px, 1.3fr) minmax(92px, .5fr) minmax(140px, 1fr) 80px minmax(150px, 1.05fr);
   gap: 12px;
   align-items: center;
   min-height: 38px;
