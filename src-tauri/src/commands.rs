@@ -1344,6 +1344,115 @@ pub async fn set_mcp_tool_enabled(
     snapshot(state.inner()).await.map_err(to_client_error)
 }
 
+/// Lists which connection fields changed in a way that revokes write grants.
+/// The write path binds grants to one database and credential, so a saved
+/// connection with a different target cannot keep its previous grants.
+fn write_change_fields(
+    previous: &ConnectionConfig,
+    next: &ConnectionConfig,
+    credential_changed: bool,
+    clear_password: bool,
+) -> Vec<&'static str> {
+    let mut fields = Vec::new();
+    if previous.kind != next.kind {
+        fields.push("type");
+    }
+    if previous.database != next.database {
+        fields.push("database");
+    }
+    if previous.host != next.host {
+        fields.push("host");
+    }
+    if previous.port != next.port {
+        fields.push("port");
+    }
+    if previous.username != next.username {
+        fields.push("username");
+    }
+    if previous.ssl_mode != next.ssl_mode {
+        fields.push("sslMode");
+    }
+    if credential_changed || (clear_password && previous.credential_ref.is_some()) {
+        fields.push("credential");
+    }
+    fields
+}
+
+/// Describes what saving this connection would revoke, so the desktop app can
+/// warn before a destructive save. Re-entering the stored password is not a
+/// credential change and therefore keeps existing grants.
+#[derive(Debug, Serialize)]
+pub struct ConnectionWriteImpact {
+    pub fields: Vec<String>,
+    pub has_write_rules: bool,
+}
+
+#[tauri::command]
+pub async fn preview_connection_write_impact(
+    state: State<'_, Arc<AppState>>,
+    input: ConnectionInput,
+) -> Result<ConnectionWriteImpact, String> {
+    let ConnectionInput {
+        connection,
+        password,
+        clear_password,
+    } = input;
+    let connection = normalize_connection(connection);
+    let password = password
+        .filter(|value| !value.is_empty())
+        .map(Zeroizing::new);
+    let previous = {
+        let config = state.config.read().await;
+        config
+            .connections
+            .iter()
+            .find(|existing| existing.id == connection.id)
+            .cloned()
+    };
+    let Some(previous) = previous else {
+        return Ok(ConnectionWriteImpact {
+            fields: Vec::new(),
+            has_write_rules: false,
+        });
+    };
+    let trusted_ref = previous
+        .credential_ref
+        .clone()
+        .unwrap_or_else(|| CredentialVault::credential_ref(&previous.id));
+    let stored_credential = if password.is_some() {
+        state.vault.get(&trusted_ref).map_err(to_client_error)?
+    } else {
+        None
+    };
+    let credential_changed = match (&password, &stored_credential) {
+        (Some(requested), Some(stored)) => requested.as_str() != stored.as_str(),
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let fields = write_change_fields(&previous, &connection, credential_changed, clear_password)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let has_token_grants = state
+        .access
+        .list()
+        .await
+        .map_err(to_client_error)?
+        .iter()
+        .any(|token| {
+            token
+                .write_grants
+                .iter()
+                .any(|grant| grant.connection_id == previous.id)
+        });
+    let has_write_rules =
+        previous.write_enabled || !previous.write_tables.is_empty() || has_token_grants;
+    Ok(ConnectionWriteImpact {
+        fields,
+        has_write_rules,
+    })
+}
+
 #[tauri::command]
 pub async fn upsert_connection(
     state: State<'_, Arc<AppState>>,
@@ -1379,17 +1488,26 @@ pub async fn upsert_connection(
         let existing_ref = existing
             .as_ref()
             .and_then(|existing| existing.credential_ref.clone());
-        let write_target_changed = existing.as_ref().is_some_and(|previous| {
-            previous.kind != connection.kind
-                || previous.database != connection.database
-                || previous.host != connection.host
-                || previous.port != connection.port
-                || previous.username != connection.username
-                || previous.ssl_mode != connection.ssl_mode
-                || updates_credential
-                || clear_password
-        });
-        if write_target_changed {
+        let trusted_ref = existing_ref
+            .clone()
+            .unwrap_or_else(|| CredentialVault::credential_ref(&connection.id));
+        let previous_credential = if password.is_some() {
+            state.vault.get(&trusted_ref).map_err(to_client_error)?
+        } else {
+            None
+        };
+        let credential_changed = match (&password, &previous_credential) {
+            (Some(requested), Some(stored)) => requested.as_str() != stored.as_str(),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let changed_fields = existing
+            .as_ref()
+            .map(|previous| {
+                write_change_fields(previous, &connection, credential_changed, clear_password)
+            })
+            .unwrap_or_default();
+        if !changed_fields.is_empty() {
             // A grant is for a particular database and credential, not a reusable name.
             connection.write_enabled = false;
             connection.write_tables.clear();
@@ -1399,9 +1517,6 @@ pub async fn upsert_connection(
                 .await
                 .map_err(to_client_error)?;
         }
-        let trusted_ref = existing_ref
-            .clone()
-            .unwrap_or_else(|| CredentialVault::credential_ref(&connection.id));
 
         connection.credential_ref = if clear_password {
             None
@@ -1409,12 +1524,6 @@ pub async fn upsert_connection(
             Some(trusted_ref.clone())
         } else {
             existing_ref.clone()
-        };
-
-        let previous_credential = if password.is_some() {
-            state.vault.get(&trusted_ref).map_err(to_client_error)?
-        } else {
-            None
         };
 
         if let Some(existing) = candidate

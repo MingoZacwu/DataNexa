@@ -200,9 +200,13 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
   );
 }
 
+function isWriteAuditEvent(event: Pick<AuditEvent, "write_status" | "request_id" | "operation" | "tool">) {
+  return Boolean(event.write_status || event.request_id || event.operation || event.tool === "datanexa_submit_write");
+}
+
 export function AuditDetailDialog({ t, locale, event, onClose }: { t: I18nMessages; locale: Locale; event: AuditEvent | null; onClose: () => void }) {
   const text = auditWriteText[locale];
-  const writeEvent = Boolean(event && (event.write_status || event.request_id || event.operation || event.tool === "datanexa_submit_write"));
+  const writeEvent = Boolean(event && isWriteAuditEvent(event));
   const reason = event ? auditReasonText(locale, event) : null;
   const sql = event?.sql ?? null;
   return (
@@ -254,7 +258,7 @@ export function AuditDetailDialog({ t, locale, event, onClose }: { t: I18nMessag
                     <dd>{formatMessage(t.audit.elapsedRowsValue, { elapsed: event.elapsed_ms ?? 0, rows: event.row_count ?? 0 })}</dd>
                   </div>
                 )}
-                {event.reason_code && <div><dt>{text.reasonCode}</dt><dd><code>{event.reason_code}</code></dd></div>}
+                {event.reason_code && !writeEvent && <div><dt>{text.reasonCode}</dt><dd><code>{event.reason_code}</code></dd></div>}
               </dl>
 
               {reason && (
@@ -312,7 +316,12 @@ function auditTarget(event: AuditEvent) {
 
 function auditRowDetail(t: I18nMessages, locale: Locale, event: AuditEvent) {
   const reason = auditReasonText(locale, event);
-  const details = [event.reason_code, reason === event.reason_code ? null : reason, auditTarget(event)].filter(Boolean);
+  const writeEvent = isWriteAuditEvent(event);
+  const details = [
+    writeEvent ? null : event.reason_code,
+    reason === event.reason_code ? null : reason,
+    auditTarget(event),
+  ].filter(Boolean);
   return details.length ? details.join(" · ") : event.write_status
     ? auditWriteNextStep(locale, event)
     : formatMessage(t.common.rowsElapsed, { rows: event.row_count ?? 0, elapsed: event.elapsed_ms ?? 0 });

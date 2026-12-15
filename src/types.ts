@@ -274,6 +274,11 @@ export interface ConnectionInput {
   clear_password?: boolean;
 }
 
+export interface ConnectionWriteImpact {
+  fields: string[];
+  has_write_rules: boolean;
+}
+
 export interface ImportConnectionsResult {
   snapshot: AppSnapshot;
   imported_count: number;

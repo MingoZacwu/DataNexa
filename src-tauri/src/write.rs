@@ -183,6 +183,14 @@ impl WriteError {
             outcome_unknown: true,
         }
     }
+
+    fn unknown_with_message(message: String) -> Self {
+        Self {
+            code: "outcome_unknown".to_string(),
+            message,
+            outcome_unknown: true,
+        }
+    }
 }
 
 impl fmt::Display for WriteError {
@@ -196,11 +204,12 @@ impl std::error::Error for WriteError {}
 pub type Result<T> = std::result::Result<T, WriteError>;
 
 fn database_error(error: sqlx::Error) -> WriteError {
-    // The client must never see server text, but a failure that only ever says
-    // "write_failed" cannot be diagnosed. Log the category and the vendor error
-    // code, never the message: a server message can echo SQL fragments or
-    // rejected values.
+    // Database failures must be diagnosable from the agent response and the
+    // audit log. Keep the vendor code and sanitized server message, but strip
+    // credentials/control characters and bound the length so driver output
+    // cannot leak secrets or flood the journal.
     let (category, database_code) = database_error_diagnostics(&error);
+    let detail = database_error_detail(&error);
     crate::debug_log::warn(
         "write",
         format_args!(
@@ -208,21 +217,43 @@ fn database_error(error: sqlx::Error) -> WriteError {
             database_code.as_deref().unwrap_or("none"),
         ),
     );
-    let mut failure = WriteError::new(
-        "database_error",
-        "The database rejected the operation; server details are withheld.",
-    );
-    // A vendor code is a short alphanumeric token, not server prose, and it is
-    // what distinguishes "permission denied" from a protocol or syntax problem.
-    if let Some(code) = database_code {
-        failure.message = format!(
-            "The database rejected the operation; server details are withheld (database code {code})."
-        );
+    let mut message = "The database rejected the operation".to_string();
+    if let Some(code) = database_code.as_deref() {
+        message.push_str(&format!(" (database code {code})"));
     }
-    failure
+    if let Some(detail) = detail {
+        message.push_str(": ");
+        message.push_str(&detail);
+    } else {
+        message.push('.');
+    }
+    WriteError {
+        code: "database_error".to_string(),
+        message,
+        outcome_unknown: false,
+    }
 }
 
-/// Classifies an error and extracts the vendor code. Never returns messages.
+/// Extracts the sanitized server message for a failed statement. Uses the
+/// existing credential sanitizer and length bound shared by other error paths.
+fn database_error_detail(error: &sqlx::Error) -> Option<String> {
+    let raw = match error {
+        sqlx::Error::Database(database) => database.message().trim().to_string(),
+        _ => error.to_string(),
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let sanitized = crate::commands::sanitize_error(raw);
+    let sanitized = sanitized.trim();
+    if sanitized.is_empty() {
+        None
+    } else {
+        Some(sanitized.to_string())
+    }
+}
+
+/// Classifies an error and extracts the vendor code.
 fn database_error_diagnostics(error: &sqlx::Error) -> (&'static str, Option<String>) {
     let category = match error {
         sqlx::Error::Database(_) => "database",
@@ -2055,9 +2086,14 @@ pub async fn execute(
             if matches!(rollback, Ok(Ok(()))) {
                 Err(error)
             } else {
-                Err(WriteError::unknown(
-                    "Rollback could not be confirmed. Do not retry automatically.",
-                ))
+                let mut message = format!(
+                    "Rollback could not be confirmed after a failed write ({}). Do not retry automatically.",
+                    error.message
+                );
+                if let Ok(Err(failure)) = &rollback {
+                    message.push_str(&format!(" Rollback error: {}", failure.message));
+                }
+                Err(WriteError::unknown_with_message(message))
             }
         }
     }
@@ -2077,24 +2113,30 @@ impl PendingWrite {
         // COMMIT was acknowledged: subsequent close failures cannot turn that
         // known committed result into a false failure.
         drop(self.connection);
-        if matches!(result, Ok(Ok(()))) {
-            Ok(1)
-        } else {
-            Err(WriteError::unknown(
+        match result {
+            Ok(Ok(())) => Ok(1),
+            Ok(Err(failure)) => Err(WriteError::unknown_with_message(format!(
+                "Commit could not be confirmed. Do not retry; reconcile the transaction outcome. Database error: {}",
+                failure.message
+            ))),
+            Err(_) => Err(WriteError::unknown(
                 "Commit could not be confirmed. Do not retry; reconcile the transaction outcome.",
-            ))
+            )),
         }
     }
 
     pub async fn rollback(mut self) -> Result<()> {
         let result = timeout(self.limit, self.connection.statement("ROLLBACK")).await;
         drop(self.connection);
-        if matches!(result, Ok(Ok(()))) {
-            Ok(())
-        } else {
-            Err(WriteError::unknown(
+        match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(failure)) => Err(WriteError::unknown_with_message(format!(
+                "Rollback could not be confirmed. Do not retry automatically. Database error: {}",
+                failure.message
+            ))),
+            Err(_) => Err(WriteError::unknown(
                 "Rollback could not be confirmed. Do not retry automatically.",
-            ))
+            )),
         }
     }
 }

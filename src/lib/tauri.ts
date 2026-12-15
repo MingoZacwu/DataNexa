@@ -9,6 +9,7 @@ import type {
   ConnectionDiagnostics,
   ConnectionFileInspection,
   ConnectionInput,
+  ConnectionWriteImpact,
   DatabaseType,
   ImportConnectionsResult,
   ImportJdbcDriverInput,
@@ -473,6 +474,22 @@ function applyMockMutation<T>(name: string, args: Record<string, unknown> | unde
       break;
     }
     case "save_server_config": mockSnapshot.config = { ...mockSnapshot.config, server: input.server as ServerConfig }; break;
+    case "preview_connection_write_impact": {
+      const payload = input.input as ConnectionInput;
+      const previous = mockSnapshot.config.connections.find((connection) => connection.id === payload.connection.id);
+      if (!previous) return { fields: [], has_write_rules: false } as T;
+      const next = payload.connection;
+      const fields: string[] = [];
+      if (previous.type !== next.type) fields.push("type");
+      if (previous.database !== next.database) fields.push("database");
+      if ((previous.host ?? null) !== (next.host ?? null)) fields.push("host");
+      if ((previous.port ?? null) !== (next.port ?? null)) fields.push("port");
+      if ((previous.username ?? null) !== (next.username ?? null)) fields.push("username");
+      if ((previous.ssl_mode ?? null) !== (next.ssl_mode ?? null)) fields.push("sslMode");
+      if ((payload.password ?? "").length > 0 || (payload.clear_password && previous.credential_ref != null)) fields.push("credential");
+      const hasWriteRules = previous.write_enabled || previous.write_tables.length > 0 || mockSnapshot.access_tokens.some((token) => token.write_grants.some((grant) => grant.connection_id === previous.id));
+      return { fields, has_write_rules: hasWriteRules } as T;
+    }
     case "upsert_connection": {
       const connection = (input.input as ConnectionInput).connection;
       const exists = mockSnapshot.config.connections.some((item) => item.id === connection.id);
@@ -742,6 +759,8 @@ export const api = {
     command<ImportConnectionsResult>("import_connections", { path, password }),
   setMcpToolEnabled: (name: string, enabled: boolean) =>
     command<AppSnapshot>("set_mcp_tool_enabled", { name, enabled }, withToolEnabled(name, enabled)),
+  previewConnectionWriteImpact: (input: ConnectionInput) =>
+    command<ConnectionWriteImpact>("preview_connection_write_impact", { input }, { fields: [], has_write_rules: false }),
   upsertConnection: (input: ConnectionInput) =>
     command<AppSnapshot>("upsert_connection", { input }, mockSnapshot),
   deleteConnection: (id: string) => command<AppSnapshot>("delete_connection", { id }, mockSnapshot),

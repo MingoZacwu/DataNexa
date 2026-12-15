@@ -592,7 +592,14 @@ const zhCN = {
     queryTimeoutMs: "查询超时毫秒",
     maxConnections: "最大连接数",
     maxResultBytes: "最大结果大小（KiB）",
-    save: "保存连接"
+    save: "保存连接",
+    revokeWriteTitle: "保存后将撤销受控写入授权",
+    revokeWriteDescription: "连接的数据库目标或凭据发生了变化，保存后会撤销此连接已有的写入放行规则。",
+    revokeWriteTables: "受控写入开关会被关闭，已选择的可写表白名单会被清空。",
+    revokeWriteGrants: "所有访问令牌在该连接上的 INSERT、UPDATE、DELETE 写入授权会被移除。",
+    revokeWriteRestore: "这些规则不会自动恢复；保存后需在「写入中心」重新选择白名单表，并为各令牌重新授权。",
+    revokeWriteReason: "本次触发原因：{fields}",
+    revokeWriteConfirm: "保存并撤销授权"
   },
   status: {
     allowed: "允许",
@@ -1237,7 +1244,14 @@ const en: I18nMessages = {
     queryTimeoutMs: "Query timeout in milliseconds",
     maxConnections: "Maximum connections",
     maxResultBytes: "Maximum result size (KiB)",
-    save: "Save connection"
+    save: "Save connection",
+    revokeWriteTitle: "Saving will revoke restricted write grants",
+    revokeWriteDescription: "The connection's database target or credential changed, so saving will revoke its existing write grants.",
+    revokeWriteTables: "Restricted writes will be turned off and the writable table allowlist will be cleared.",
+    revokeWriteGrants: "All access tokens' INSERT, UPDATE, and DELETE grants on this connection will be removed.",
+    revokeWriteRestore: "These rules will not be restored automatically; re-select the writable tables and re-grant each token in Write Center after saving.",
+    revokeWriteReason: "Triggered by: {fields}",
+    revokeWriteConfirm: "Save and revoke grants"
   },
   status: {
     allowed: "Allowed",

@@ -504,6 +504,9 @@ fn receipt(status: WriteStatus) -> Value {
     if let Some(reason) = reason {
         data["error_code"] = json!(reason);
     }
+    if let Some(message) = status.error_message {
+        data["error_message"] = json!(message);
+    }
     data
 }
 

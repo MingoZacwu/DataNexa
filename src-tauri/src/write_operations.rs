@@ -67,7 +67,8 @@ impl WriteOperationStatus {
     }
 }
 
-/// Safe for MCP and audit consumers: this never contains SQL or row values.
+/// Safe for MCP and audit consumers: `error_message` may carry sanitized
+/// database error text, but this never contains SQL or row values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WriteStatus {
     pub request_id: String,
@@ -2028,12 +2029,10 @@ async fn rollback(
 }
 
 fn sanitize_write_error(failure: WriteError) -> WriteError {
-    // Every message that reaches this function is produced by this crate, and
-    // database server text never enters a `WriteError` (see `write::database_error`).
-    // The only thing a sanitizer has to guarantee is that database details do not
-    // leak, so stable codes are mapped to stable categories and the explanation is
-    // preserved: a caller that is told why a table is not writable can correct the
-    // request instead of guessing.
+    // Error messages owned by this crate are mapped to stable categories and
+    // their explanation is preserved. `write::database_error` already sanitizes
+    // and bounds database driver text, so the concrete failure reason can be
+    // returned to the agent and written to the audit log.
     //
     // Capability rejections keep their own stable code. Folding them all into
     // `unsupported_database` left the caller unable to tell "this table has no
@@ -2089,9 +2088,8 @@ fn sanitize_write_error(failure: WriteError) -> WriteError {
     };
     let mut sanitized = error(code);
     // Preserve the explanation only for codes this crate owns; anything else
-    // keeps the generic text. `database_error` is safe: its text is built by
-    // `write::database_error` and carries a vendor error code, never a server
-    // message.
+    // keeps the generic text. `database_error` is safe: its text is built and
+    // sanitized by `write::database_error`.
     if code != "write_failed"
         || matches!(
             failure.code.as_str(),
@@ -2164,7 +2162,7 @@ fn error_message(code: &str) -> &'static str {
         "unsupported_database" => "This connection does not support approved writes.",
         "row_count_mismatch" => "The operation did not affect exactly one row.",
         "internal_error" => "The write operation could not be completed safely.",
-        _ => "The write operation failed. Database details were not exposed.",
+        _ => "The write operation failed.",
     }
 }
 

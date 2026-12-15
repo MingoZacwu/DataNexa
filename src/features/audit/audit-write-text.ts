@@ -140,7 +140,7 @@ const reasonCopy: Record<string, { "zh-CN": string; en: string }> = {
   row_exists: { "zh-CN": "该主键对应的记录已存在，无法插入。", en: "A row with this primary key already exists." },
   request_too_large: { "zh-CN": "结构化写入请求超过大小限制。", en: "The structured write request exceeds the size limit." },
   internal_error: { "zh-CN": "无法安全完成写入操作。", en: "The write operation could not be completed safely." },
-  write_failed: { "zh-CN": "写入失败，未暴露数据库内部错误。", en: "The write operation failed. Database details were not exposed." },
+  write_failed: { "zh-CN": "写入失败。", en: "The write operation failed." },
 
   // Target resolution, shared with the restricted-writes listing.
   target_changed: { "zh-CN": "已保存的目标标识不再匹配，请重新选择表。", en: "The stored target identity no longer matches; select the table again." },
@@ -197,6 +197,9 @@ const nextStepsByCode: Record<string, { "zh-CN": string; en: string }> = {
 export function auditReasonText(locale: Locale, event: Pick<AuditEvent, "reason" | "reason_code">) {
   const code = event.reason_code;
   if (code && capabilityReasons.has(code)) return writeReasonText(locale, { reason_code: code });
+  // Database failures carry the sanitized driver message so the user can see
+  // what the database rejected instead of a generic "details not exposed" row.
+  if (code === "write_failed" && event.reason) return event.reason;
   const copy = code ? reasonCopy[code] : undefined;
   if (copy) return copy[locale];
   return event.reason ?? code ?? null;
