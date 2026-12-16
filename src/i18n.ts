@@ -11,6 +11,7 @@ export const languageOptions: Array<{ value: Locale; label: string; nativeLabel:
 
 const zhCN = {
   access: {
+    subjects: "授权主体", permissions: "权限类型", tokenTab: "令牌", pluginTab: "插件",
     title: "访问控制", tokens: "访问令牌", mcpTokens: "MCP 访问令牌", emptyList: "暂无 MCP 访问令牌。", empty: "暂无 MCP 访问令牌，创建一个令牌后即可为 Agent 配置独立权限。",
     enabled: "启用", disabled: "停用", enable: "启用令牌", disable: "停用令牌", neverUsed: "尚未使用",
     authenticationRequired: "需要开启 Bearer 密钥", authenticationRequiredText: "访问控制依赖 Bearer 鉴权。开启后即可创建多个命名令牌，并分别限制数据库连接和工具权限。", enableAuthentication: "开启 Bearer 密钥",
@@ -662,6 +663,7 @@ export type I18nMessages = MessageShape<typeof zhCN>;
 
 const en: I18nMessages = {
   access: {
+    subjects: "Access subjects", permissions: "Permission type", tokenTab: "Tokens", pluginTab: "Plugins",
     title: "Access Control", tokens: "Access tokens", mcpTokens: "MCP access tokens", emptyList: "No MCP access tokens yet.", empty: "No MCP access tokens yet. Create one to give an agent its own permissions.",
     enabled: "Enabled", disabled: "Disabled", enable: "Enable token", disable: "Disable token", neverUsed: "Never used",
     authenticationRequired: "Bearer authentication is required", authenticationRequiredText: "Access control depends on Bearer authentication. Enable it to create named tokens with separate database and tool permissions.", enableAuthentication: "Enable Bearer authentication",

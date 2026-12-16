@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import clsx from "clsx";
-import { ChevronDown, Clipboard, FileText, KeyRound, PenLine, Pencil, Plug, Power, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
+import { Clipboard, Database, FileText, KeyRound, PenLine, Pencil, Plug, Power, RefreshCw, ShieldAlert, Trash2, Wrench, X } from "lucide-react";
 import { pluginMessages, usePluginGrants } from "./plugin-grants";
 import { useEffect, useState, type FormEvent } from "react";
 import type { I18nMessages, Locale } from "../../i18n";
@@ -10,7 +10,9 @@ import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from
 import { DATABASE_LOGOS } from "../../app/assets";
 import { toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
+import { AccessDock } from "./AccessDock";
 import { AccessListEmpty } from "./AccessListEmpty";
+import "./access-dock.css";
 
 type PermissionTab = "connections" | "tools";
 type TokenDialogMode = "create" | "rename" | "rotate" | "delete" | null;
@@ -44,7 +46,7 @@ export function AccessControlView({
   onToolAllowed: (tokenId: string, toolName: string, allowed: boolean) => void;
   onPluginPermissionError: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<PermissionTab | null>("connections");
+  const [tab, setTab] = useState<PermissionTab>("connections");
   const [subject, setSubject] = useState<"tokens" | "plugins">("tokens");
   const [pluginId, setPluginId] = useState("");
   const [pluginDialog, setPluginDialog] = useState<PluginDialogSelection | null>(null);
@@ -84,9 +86,14 @@ export function AccessControlView({
   return (
     <>
       <section className="access-workbench">
-        <div className="panel access-browser">
-          <PermissionSectionButton active={subject === "tokens"} label={t.access.mcpTokens} count={String(tokens.length)} onClick={() => { if (subject !== "tokens") { setSubject("tokens"); onSelectedIdChange(tokens[0]?.id ?? ""); setTab("connections"); } }} />
-          {subject === "tokens" && <div className="access-token-list page-scroll-list">
+        <AccessPanel kind="subjects" t={t} locale={locale} index={subject === "tokens" ? 0 : 1} onChange={(index) => {
+          setSubject(index === 0 ? "tokens" : "plugins");
+          if (index === 1) void plugins.refresh();
+        }}>
+          {subject === "tokens"
+            ? <AccessHeading label={t.access.mcpTokens} count={String(tokens.length)} />
+            : <AccessHeading label={pt.title} count={plugins.grants ? String(plugins.grants.length) : "—"} />}
+          <div className="access-token-list page-scroll-list" hidden={subject !== "tokens"}>
             {tokens.length === 0 ? <AccessListEmpty kind="token" label={t.access.emptyList} /> : !requireToken ? <div className="empty-state">{t.access.authenticationRequired}</div> : tokens.map((token) => (
               <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
                 <button type="button" className="access-token-select" onClick={() => onSelectedIdChange(token.id)}>
@@ -101,9 +108,8 @@ export function AccessControlView({
                 </div>
               </div>
             ))}
-          </div>}
-          <PermissionSectionButton active={subject === "plugins"} label={pt.title} count={plugins.grants ? String(plugins.grants.length) : "—"} onClick={() => { if (subject !== "plugins") { setSubject("plugins"); setPluginId(""); void plugins.refresh(); } }} />
-          {subject === "plugins" && <div className="access-token-list page-scroll-list">
+          </div>
+          <div className="access-token-list page-scroll-list" hidden={subject !== "plugins"}>
             {!plugins.grants && (plugins.loadFailed
               ? <div className="empty-state" role="alert">{pt.loadFailed} <button type="button" className="button ghost" onClick={() => void plugins.refresh()}>{pt.retry}</button></div>
               : <div className="empty-state" role="status">{pt.loading}</div>)}
@@ -123,11 +129,11 @@ export function AccessControlView({
                 </div>}
               </div>
             ))}
-          </div>}
-        </div>
+          </div>
+        </AccessPanel>
 
-        <aside className="panel access-inspector">
-          {subject === "plugins" ? (selectedPlugin ? <PluginInspector key={selectedPlugin.id} grant={selectedPlugin} t={t} locale={locale} connections={connections} tools={tools} plugins={plugins} onPermissionError={onPluginPermissionError} /> : <div className="empty-state access-empty-inspector">{plugins.grants ? pt.emptyHelp : plugins.loadFailed ? pt.loadFailed : pt.loading}</div>) : !requireToken ? (
+        <AccessPanel kind="permissions" t={t} locale={locale} index={tab === "connections" ? 0 : 1} onChange={(index) => setTab(index === 0 ? "connections" : "tools")}>
+          {subject === "plugins" ? (selectedPlugin ? <PluginInspector key={selectedPlugin.id} tab={tab} grant={selectedPlugin} t={t} locale={locale} connections={connections} tools={tools} plugins={plugins} onPermissionError={onPluginPermissionError} /> : <div className="empty-state access-empty-inspector">{plugins.grants ? pt.emptyHelp : plugins.loadFailed ? pt.loadFailed : pt.loading}</div>) : !requireToken ? (
             <section className="access-prerequisite">
               <span className="access-prerequisite-icon"><ShieldAlert size={28} /></span>
               <h2>{t.access.authenticationRequired}</h2>
@@ -148,25 +154,26 @@ export function AccessControlView({
                 <div><dt>{t.access.lastUsed}</dt><dd>{selected.last_used_at ? new Date(selected.last_used_at).toLocaleString() : t.access.neverUsed}</dd></div>
               </dl>
 
-              <div className="access-permission-accordion">
-                <PermissionSectionButton active={tab === "connections"} label={t.access.databasePermissions} count={`${allowedConnections(selected, connections)} / ${connections.filter((item) => item.enabled).length}`} onClick={() => setTab("connections")} />
-                {tab === "connections" && <div className="access-permission-list page-scroll-list">{connections.map((connection) => {
+              <div className="access-permission-pages">
+                {tab === "connections"
+                  ? <AccessHeading label={t.access.databasePermissions} count={`${allowedConnections(selected, connections)} / ${connections.filter((item) => item.enabled).length}`} />
+                  : <AccessHeading label={t.access.toolPermissions} count={`${allowedTools(selected, tools)} / ${tools.filter((item) => item.enabled).length}`} />}
+                <div className="access-permission-list page-scroll-list" hidden={tab !== "connections"}>{connections.map((connection) => {
                   const allowed = connection.enabled && !selected.denied_connections.includes(connection.id);
                   return <PermissionRow key={connection.id} icon={<img src={DATABASE_LOGOS[connection.type]} alt="" />} iconClassName="permission-icon" title={connection.name} detail={connection.enabled ? connection.database : t.access.globallyDisabled} checked={allowed} disabled={busy || !connection.enabled} globallyDisabled={!connection.enabled} label={t.access.allowConnection} onChange={(checked) => onConnectionAllowed(selected.id, connection.id, checked)} />;
-                })}</div>}
-                <PermissionSectionButton active={tab === "tools"} label={t.access.toolPermissions} count={`${allowedTools(selected, tools)} / ${tools.filter((item) => item.enabled).length}`} onClick={() => setTab("tools")} />
-                {tab === "tools" && <div className="access-permission-list page-scroll-list">
+                })}</div>
+                <div className="access-permission-list page-scroll-list" hidden={tab !== "tools"}>
                   {tools.filter((tool) => !isWriteTool(tool.name)).map((tool) => {
                     const allowed = tool.enabled && !selected.denied_tools.includes(tool.name);
                     const ToolIcon = toolIcon(tool.name);
                     return <PermissionRow key={tool.name} icon={<ToolIcon size={16} />} iconClassName="tool-icon" title={writeToolName(locale, tool.name) ?? toolDisplayName(t, tool.name)} detail={tool.enabled ? tool.name : t.access.globallyDisabled} checked={allowed} disabled={busy || !tool.enabled} globallyDisabled={!tool.enabled} label={t.access.allowTool} onChange={(checked) => onToolAllowed(selected.id, tool.name, checked)} />;
                   })}
                   <WriteToolGroup t={t} locale={locale} tools={tools.filter((tool) => isWriteTool(tool.name))} token={selected} busy={busy} onChange={(checked) => onToolAllowed(selected.id, WRITE_GROUP_TOOL, checked)} />
-                </div>}
+                </div>
               </div>
             </>
           ) : <div className="empty-state access-empty-inspector">{t.access.empty}</div>}
-        </aside>
+        </AccessPanel>
       </section>
 
       {pluginDialog && <PluginGrantDialog
@@ -184,14 +191,40 @@ export function AccessControlView({
   );
 }
 
-function PluginInspector({ grant, t, locale, connections, tools, plugins, onPermissionError }: { grant: PluginGrant; t: I18nMessages; locale: Locale; connections: ConnectionConfig[]; tools: McpToolInfo[]; plugins: ReturnType<typeof usePluginGrants>; onPermissionError: (message: string) => void }) {
-  const [tab, setTab] = useState<PermissionTab | null>("connections");
+function AccessPanel({ kind, t, locale, index, onChange, children }: {
+  kind: "subjects" | "permissions";
+  t: I18nMessages;
+  locale: Locale;
+  index: number;
+  onChange: (index: number) => void;
+  children: React.ReactNode;
+}) {
+  const subjects = kind === "subjects";
+  const Panel = subjects ? "div" : "aside";
+  const panelId = `access-${kind}`;
+  return (
+    <Panel className={clsx("panel", subjects ? "access-browser" : "access-inspector")}>
+      <div className="access-tab-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${index}`}>
+        {children}
+      </div>
+      <AccessDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
+        tabs={subjects ? [
+          { icon: KeyRound, label: t.access.tokenTab, title: t.access.mcpTokens },
+          { icon: Plug, label: t.access.pluginTab, title: pluginMessages(locale).title }
+        ] : [
+          { icon: Database, label: t.connectionDialog.database, title: t.access.databasePermissions },
+          { icon: Wrench, label: t.nav.tools, title: t.access.toolPermissions }
+        ]} />
+    </Panel>
+  );
+}
+
+function PluginInspector({ tab, grant, t, locale, connections, tools, plugins, onPermissionError }: { tab: PermissionTab; grant: PluginGrant; t: I18nMessages; locale: Locale; connections: ConnectionConfig[]; tools: McpToolInfo[]; plugins: ReturnType<typeof usePluginGrants>; onPermissionError: (message: string) => void }) {
   const pt = pluginMessages(locale);
   const disabled = plugins.busy || grant.status !== "active";
   const activeConnections = connections.filter((item) => item.enabled);
   const activeTools = tools.filter((item) => item.enabled);
   const allowTool = (tool: McpToolInfo) => !grant.denied_tools.includes(tool.name) && (!isWriteTool(tool.name) || !grant.denied_tools.includes(WRITE_GROUP_TOOL));
-  const sectionToggle = (section: PermissionTab) => setTab((current) => current === section ? null : section);
   const updatePermission = async (update: Parameters<typeof plugins.update>[1]) => {
     if (!await plugins.update(grant.id, update)) onPermissionError(pt.failed);
   };
@@ -210,18 +243,19 @@ function PluginInspector({ grant, t, locale, connections, tools, plugins, onPerm
         <dd>{grant.agent_name}{grant.agent_version && ` · ${grant.agent_version}`}</dd>
       </div>
     </dl>
-    <div className="access-permission-accordion">
-      <PermissionSectionButton active={tab === "connections"} label={t.access.databasePermissions} count={`${activeConnections.filter((item) => !grant.denied_connections.includes(item.id)).length} / ${activeConnections.length}`} onClick={() => sectionToggle("connections")} />
-      {tab === "connections" && <div className="access-permission-list page-scroll-list">{connections.map((connection) => <PermissionRow key={connection.id} icon={<img src={DATABASE_LOGOS[connection.type]} alt="" />} iconClassName="permission-icon" title={connection.name} detail={connection.enabled ? connection.database : t.access.globallyDisabled} checked={connection.enabled && !grant.denied_connections.includes(connection.id)} disabled={disabled || !connection.enabled} globallyDisabled={!connection.enabled} label={t.access.allowConnection} onChange={(allowed) => void updatePermission({ action: "set_connection", connection_id: connection.id, allowed })} />)}</div>}
-      <PermissionSectionButton active={tab === "tools"} label={t.access.toolPermissions} count={`${activeTools.filter(allowTool).length} / ${activeTools.length}`} onClick={() => sectionToggle("tools")} />
-      {tab === "tools" && <div className="access-permission-list page-scroll-list">
+    <div className="access-permission-pages">
+      {tab === "connections"
+        ? <AccessHeading label={t.access.databasePermissions} count={`${activeConnections.filter((item) => !grant.denied_connections.includes(item.id)).length} / ${activeConnections.length}`} />
+        : <AccessHeading label={t.access.toolPermissions} count={`${activeTools.filter(allowTool).length} / ${activeTools.length}`} />}
+      <div className="access-permission-list page-scroll-list" hidden={tab !== "connections"}>{connections.map((connection) => <PermissionRow key={connection.id} icon={<img src={DATABASE_LOGOS[connection.type]} alt="" />} iconClassName="permission-icon" title={connection.name} detail={connection.enabled ? connection.database : t.access.globallyDisabled} checked={connection.enabled && !grant.denied_connections.includes(connection.id)} disabled={disabled || !connection.enabled} globallyDisabled={!connection.enabled} label={t.access.allowConnection} onChange={(allowed) => void updatePermission({ action: "set_connection", connection_id: connection.id, allowed })} />)}</div>
+      <div className="access-permission-list page-scroll-list" hidden={tab !== "tools"}>
         {tools.filter((tool) => !isWriteTool(tool.name)).map((tool) => {
           const ToolIcon = toolIcon(tool.name);
           return <PermissionRow key={tool.name} icon={<ToolIcon size={16} />} iconClassName="tool-icon" title={writeToolName(locale, tool.name) ?? toolDisplayName(t, tool.name)} detail={tool.enabled ? tool.name : t.access.globallyDisabled} checked={tool.enabled && allowTool(tool)} disabled={disabled || !tool.enabled} globallyDisabled={!tool.enabled} label={t.access.allowTool} onChange={(allowed) => void updatePermission({ action: "set_tool", tool_name: tool.name, allowed })} />;
         })}
         <WriteToolGroup t={t} locale={locale} tools={tools.filter((tool) => isWriteTool(tool.name))} token={grant} busy={disabled} onChange={(allowed) => void updatePermission({ action: "set_tool", tool_name: WRITE_GROUP_TOOL, allowed })} />
         <PermissionRow icon={<FileText size={16} />} iconClassName="tool-icon" title={pt.logs} detail="" checked={grant.logs_allowed} disabled={disabled} globallyDisabled={false} label={t.access.allowTool} onChange={(allowed) => void updatePermission({ action: "set_logs", allowed })} />
-      </div>}
+      </div>
     </div>
   </>;
 }
@@ -316,8 +350,8 @@ function WriteToolGroup({ t, locale, tools, token, busy, onChange }: { t: I18nMe
   );
 }
 
-function PermissionSectionButton({ active, label, count, onClick }: { active: boolean; label: string; count: string; onClick: () => void }) {
-  return <button type="button" className={clsx("access-permission-section-button", active && "active")} onClick={onClick} aria-expanded={active}><span>{label}</span><span><small>{count}</small><ChevronDown size={15} /></span></button>;
+function AccessHeading({ label, count }: { label: string; count: string }) {
+  return <h2 className="access-section-heading">{label}<small>{count}</small></h2>;
 }
 
 function TokenDialog({ t, mode, name, busy, onNameChange, onClose, onSubmit, onConfirm }: { t: I18nMessages; mode: TokenDialogMode; name: string; busy: boolean; onNameChange: (value: string) => void; onClose: () => void; onSubmit: (event: FormEvent) => void; onConfirm: () => void }) {

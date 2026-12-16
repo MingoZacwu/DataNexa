@@ -495,6 +495,7 @@ textarea:focus-visible,
 }
 
 .view-stage.view-audit,
+.view-stage.view-access,
 .view-stage.view-connections,
 .view-stage.view-settings {
   overflow: hidden;
@@ -2971,6 +2972,8 @@ textarea:focus {
 
 .access-browser,
 .access-inspector {
+  position: relative;
+  min-width: 0;
   padding: 0;
 }
 
@@ -2979,6 +2982,8 @@ textarea:focus {
   max-width: none;
   min-height: 100%;
   margin: 0;
+  padding: 16px 16px var(--dock-clearance);
+  overflow: auto;
 }
 
 .access-token-list {
@@ -3050,63 +3055,46 @@ textarea:focus {
   flex: 0 0 32px;
 }
 
-.access-permission-accordion {
+.access-tab-panel,
+.access-permission-pages {
   min-height: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
 }
 
-.access-permission-section-button {
-  flex: 0 0 auto;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 40px;
-  padding: 0 16px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-left: 2px solid transparent;
-  color: var(--muted);
-  background: transparent;
-  font-weight: 700;
-  text-align: left;
+.access-tab-panel .page-scroll-list {
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
+  overscroll-behavior: contain;
 }
 
-.access-permission-section-button > span:last-child {
+.access-plugin-heading,
+.access-inspector .access-token-meta {
+  max-height: 25%;
+  overflow: auto;
+}
+
+.panel .access-section-heading {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
 }
 
-.access-permission-section-button small {
-  min-width: 30px;
-  padding: 2px 5px;
+.access-section-heading small {
+  padding: 2px 7px;
   border-radius: 5px;
-  color: inherit;
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  font-size: 10px;
-  text-align: center;
-}
-
-.access-permission-section-button svg {
-  transition: transform 160ms ease;
-}
-
-.access-permission-section-button.active {
-  border-left-color: var(--blue);
   color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 5%, transparent);
-}
-
-.access-permission-section-button.active svg {
-  transform: rotate(180deg);
-}
-
-.access-permission-accordion .access-permission-list {
-  min-height: 120px;
-  flex: 1 1 auto;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .detail-grid .detail-grid-wide {
@@ -3125,11 +3113,7 @@ textarea:focus {
 
 @media (max-width: 1080px) {
   .access-workbench {
-    grid-template-columns: 1fr;
-  }
-
-  .access-inspector {
-    min-height: 420px;
+    grid-template-columns: minmax(0, 1.25fr) minmax(260px, .9fr);
   }
 }
 
