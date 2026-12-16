@@ -2015,48 +2015,20 @@ textarea:focus-visible,
 }
 
 .settings-page {
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
-  display: grid;
-  /* Wide enough for the longest tab ("JDBC Support" plus its Beta badge) at the
-     current font size and weight, in both locales. */
-  grid-template-columns: 180px minmax(0, 1fr);
-  align-items: stretch;
-  gap: 14px;
 }
 
-.settings-tabs {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  width: 100%;
-  display: grid;
-  gap: 4px;
-  padding: 6px;
-  border-color: var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--soft-shadow);
-  backdrop-filter: blur(20px);
-}
-
-.settings-tabs button {
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: 6px;
-  text-align: left;
-  font-weight: 700;
-}
-
-.settings-tabs button.active {
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 9%, var(--surface-strong));
-  box-shadow: inset 2px 0 0 var(--blue), inset 0 1px 0 var(--glass-edge);
+.settings-page > [role="tabpanel"] {
+  height: 100%;
 }
 
 .settings-stack {
   height: 100%;
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
   min-height: 0;
   align-content: start;
   grid-auto-flow: row;
@@ -2962,7 +2934,6 @@ textarea:focus {
   .agent-copy-panel h2 { grid-column: 1; grid-row: 1; }
   .agent-copy-panel p { grid-column: 1; grid-row: 2; }
   .agent-copy-panel .button { grid-column: 2; grid-row: 1 / 3; }
-  .settings-page { grid-template-columns: 168px minmax(0, 1fr); }
 }
 
 /* Access control follows the database connection workbench geometry. */
@@ -3138,9 +3109,6 @@ textarea:focus {
   .quick-step,
   .quick-step:first-child { border-left: 0; border-top: 1px solid var(--line); }
   .quick-step:first-child { border-top: 0; }
-  .settings-page { grid-template-columns: 1fr; }
-  .settings-tabs { position: static; display: flex; width: fit-content; }
-  .settings-tabs button { min-width: 86px; text-align: center; }
   .settings-grid,
   .security-list { grid-template-columns: 1fr; }
   .settings-stack .defense-list { grid-template-columns: 1fr; }

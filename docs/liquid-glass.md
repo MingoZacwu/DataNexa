@@ -25,9 +25,9 @@ These preferences came from the Access Control design review. Carry the intent i
 
 | Change requested | Start with | Preserve |
 | --- | --- | --- |
-| Size, spacing, paired alignment | [Dock CSS](../src/features/access/access-dock.css), [workbench layout](../src/future-glass.css) | Shared dimensions, bottom anchor, scroll clearance |
-| Refraction, blur, double images | [AccessLens.tsx](../src/features/access/AccessLens.tsx) | Map alignment, sampling margin, separate dock and slider filters |
-| Drag, click, rebound, glint | [AccessDock.tsx](../src/features/access/AccessDock.tsx) and dock CSS | Release semantics, keyboard focus, independent timers |
+| Size, spacing, paired alignment | [Dock CSS](../src/components/liquid-glass/liquid-glass-dock.css), [workbench layout](../src/future-glass.css) | Shared dimensions, bottom anchor, scroll clearance |
+| Refraction, blur, double images | [LiquidGlassLens.tsx](../src/components/liquid-glass/LiquidGlassLens.tsx) | Map alignment, sampling margin, separate dock and slider filters |
+| Drag, click, rebound, glint | [LiquidGlassDock.tsx](../src/components/liquid-glass/LiquidGlassDock.tsx) and dock CSS | Release semantics, keyboard focus, independent timers |
 | Page integration | [AccessControlView.tsx](../src/features/access/AccessControlView.tsx), [i18n.ts](../src/i18n.ts) | Permission handlers, counts, empty states, both locales |
 
 **Production code is the reference for current behavior.** The standalone `docs/access-glass-demo.html`, when available, records the approved interaction prototype. It predates the compact layout, revised filter chain, and fading glint. Do not copy it over the React implementation.
@@ -43,28 +43,29 @@ For a new page, follow the [project review workflow](../AGENTS.md#ui-design-lang
 
 ## Layout and integration contract
 
-- `AccessPanel` owns the content and pairs a stable `panelId` with its dock. The dock is a sibling of the tab panel, **outside the scrolling list**. Position it absolutely within the relatively positioned panel, centered horizontally, 16 px from the bottom. Keep both panels on the same grid row. Different header heights must not shift the docks.
-- Define dimensions once on `.access-workbench`. With 4 px padding, a 184 × 56 px dock has two 88 × 48 px targets. The raised lens is 104 × 70 px before animation, extending 7 px above and below the dock. Do not clip it at the dock boundary. Check the outer panel for clipping during maximum rebound.
+- Import `LiquidGlassDock` from `src/components/liquid-glass/LiquidGlassDock`, not from a feature module. Add `liquid-glass-dock-host` to the layout that needs `--dock-clearance`. Pass `panelId`, the localized `label` and `tabs`, the controlled `index` and `onChange`, and a `scrollSelector` matching the active scroll container inside that panel. Keep page-specific selectors, tab IDs, and data loading in the consuming feature.
+- `AccessPanel` owns the content and pairs a stable `panelId` with its dock. Render the dock via a portal to `document.body`, above the app shell but below dialogs. Use the tab panel's viewport rectangle for horizontal centering and a 16 px bottom inset. Follow the stage entrance transform and resize; scrolling the list must not move the dock. Raising `z-index` inside an `overflow: hidden` ancestor cannot prevent a clipped shadow. Keep both panels on the same grid row so different header heights never shift the docks.
+- Size the dock from its slots, not from the available panel width. With 4 px padding and 88 × 48 px targets, two tabs measure 184 × 56 px and five measure 448 × 56 px. The raised lens is 104 × 70 px before animation, extending 7 px above and below the dock. Do not clip the lens or the dock shadow at the panel or scrollport boundary. Check both at rest and during maximum rebound.
 - Give the scrolling flex children `min-height: 0`. Set **both** `padding-bottom` and `scroll-padding-bottom` to `dock height + bottom offset + 16px` (currently 88 px). Padding makes the last row reachable; scroll padding helps keep focused controls visible. Route wheel input over the dock to its visible `.page-scroll-list`, not the other panel. Leave Ctrl+wheel alone.
 - The two docks are independent: subjects (tokens/plugins) and permissions (databases/tools). Keep the selected index in the parent. Hide inactive lists rather than remounting them on every tab switch. Do not mutate permission data during preview, or reset the other dock when switching subjects.
-- Use a 20 px icon above a short 11 px label. Supply full accessible names, localized in `zh-CN` and `en`. Keep counts in the current section heading, not in the pill. The current implementation assumes **exactly two equal tabs**: its tuple, half-width slider, midpoint threshold, and keyboard logic must all change together if generalized.
+- Use a 20 px icon above a short 11 px label. Supply full accessible names, localized in `zh-CN` and `en`. Keep counts in the current section heading, not in the pill. `LiquidGlassDock` supports equal-width tabs. The [Settings experiment](../src/features/settings/SettingsView.tsx) uses five, routes wheel input to `.settings-stack`, and places the preview badge beside the JDBC drivers heading rather than inside the dock.
 
 ## Rendering: one job per layer
 
 | Layer | Responsibility |
 | --- | --- |
-| `.access-dock::before` | Sample the list, apply the dock lens and saturation, then tint. Do not blur the entire navigation element. |
-| `.access-dock::after` | Persistent inset rim highlights. Keep these independent of pointer presence. |
-| `.access-dock-glint` | A separate pointer-following radial reflection. Animate opacity, not its position on exit. |
-| `.access-slider` | Neutral selection fill behind the buttons at rest. While raised, remove the fill and move above the buttons. |
-| `.access-slider-glass` | Transparent enlarged lens with its own displacement map, rim, and shadow. No dock blur or opaque backing. |
+| `.liquid-glass-dock::before` | Sample the list, apply the dock lens and saturation, then tint. Do not blur the entire navigation element. |
+| `.liquid-glass-dock::after` | Persistent inset rim highlights. Keep these independent of pointer presence. |
+| `.liquid-glass-dock-glint` | A separate pointer-following radial reflection. Animate opacity, not its position on exit. |
+| `.liquid-glass-slider` | Neutral selection fill behind the buttons at rest. While raised, remove the fill and move above the buttons. |
+| `.liquid-glass-slider-lens` | Transparent enlarged lens with its own displacement map, rim, and shadow. No dock blur or opaque backing. |
 | Buttons | Stable hit targets, icons, text, focus, and selected/preview colors. Never apply spring deformation to the buttons themselves. |
 
 Decorative layers use `pointer-events: none`. Resting tint alpha is **0.18 light / 0.30 dark**; neutral selection alpha is **0.13 / 0.16**. These are fill alphas, not `opacity` on the whole dock. Preserve the theme's `--ink`, `--glass-edge`, and `--bg`. The active color belongs to the icon and label.
 
 ### Capsule refraction
 
-Each `AccessLens` measures its **own immediate parent** with `ResizeObserver`. Keep it directly inside the element it filters. Give each instance a unique SVG ID. Generate a 2× canvas map from untransformed layout dimensions, not the animated bounding box. CSS transforms should never regenerate the texture during a drag.
+Each `LiquidGlassLens` measures its **own immediate parent** with `ResizeObserver`. Keep it directly inside the element it filters. Give each instance a unique SVG ID. Generate a 2× canvas map from untransformed layout dimensions, not the animated bounding box. CSS transforms should never regenerate the texture during a drag.
 
 1. In map pixels, let `r = h / 2`. For each pixel center `(x, y)`, the closest point on the horizontal spine is `(clamp(x, r, w - r), r)`. Its offset gives a normal along both rails and both round caps. Stretching a circular image produces the wrong normals. This geometry assumes `width >= height`.
 2. Encode inward offsets in red and green around neutral `0.5`, with full alpha and `colorInterpolationFilters="sRGB"`. The current edge profile uses an exponential term plus a gentler linear term. `rimWidth = max(6.5, height / 16)` is a **decay distance in CSS pixels**, not a hard edge. Account for the 2× map when evaluating it.
@@ -83,7 +84,7 @@ Keep CSS `blur(3px) saturate(170%)` as the dock fallback, not a second blur afte
 
 - **Click the other tab:** commit immediately, raise the lens for 260 ms, and apply a signed 16 px spring impulse. The hold overlaps horizontal travel; do not wait for the slide to finish before starting it.
 - **Press the selected tab:** accept only the primary pointer and main button. Capture that pointer, clear any pending hold, and retain the grab offset. Use the slider's unscaled `offsetWidth` for travel. Disable position transitions while dragging.
-- **Drag:** clamp progress to `[0, 1]`. Preview the second tab at `progress >= 0.5`. Update `--progress` and `data-preview` without changing `aria-selected` or the actual page. Use the final pointer-up coordinate, not just the last move event.
+- **Drag:** clamp progress in slot units to `[0, N - 1]` and preview the nearest index. Update `--progress` and `data-preview` without changing `aria-selected` or the actual page. Use the final pointer-up coordinate, not just the last move event. Drag across all five Settings tabs and verify that intermediate pages never load.
 - **Release:** clear capture and preview, hold the lens for 180 ms, commit only if the target changed, and focus the target without scrolling. Dragging back to the original side must not switch pages. Escape, lost capture, and window blur cancel without committing.
 - **Highlight:** hidden until entry. Update `--glint` as a percentage of the transformed dock rectangle. While captured, hit-test with `elementFromPoint` because move events can arrive outside the capsule. On exit, clear `data-glint` but **keep the coordinate**; fade at the last position. Releasing inside must not reset it.
 - **Keyboard:** preserve `tablist`, `tab`, `tabpanel`, associated IDs, roving `tabIndex`, Left/Right, Home, and End. Suppress the focus ring only for pointer input; restore keyboard focus indication on keydown. Respect reduced motion: no spring, lift, timed hold, or animated transitions.
@@ -124,11 +125,11 @@ Change one **perceptual property** per comparison. Update dependent values toget
 
 ## Extension rules
 
-The following are design recommendations for new controls, not claims that `AccessDock` already supports them.
+The following are design recommendations for new controls, not claims that `LiquidGlassDock` already supports them.
 
 1. **Choose the interaction before the material.** For two peer destinations, reuse the dock behavior. For an on/off setting, keep the project's `Switch` and its keyboard semantics. A continuous slider needs value, range, step, and commit rules, not tab semantics. A decorative lens must never trigger a business action.
 2. **Identify the reusable parts.** Separate the host's state and accessible controls from its layout, optical surface, and gesture response. Reuse only the parts that apply. A static glass surface does not need drag physics. Extract shared code when a second real use demonstrates the same contract; avoid copying the entire access page or creating a speculative framework.
-3. **Define the geometry explicitly.** For `N` equal tabs, use `slot = innerWidth / N`, `travel = (N - 1) × slot`, and the nearest slot to the clamped **slider origin**, preserving the grab offset. For unequal tabs, use measured untransformed centers and their midpoints. Update preview, release, keyboard navigation, labels, and focus together. Never just add a third button to the two-tab CSS.
+3. **Define the geometry explicitly.** For `N` equal tabs, use `slot = innerWidth / N`, `travel = (N - 1) × slot`, and the nearest slot to the clamped **slider origin**, preserving the grab offset. For unequal tabs, use measured untransformed centers and their midpoints. Update preview, release, keyboard navigation, labels, and focus together. Keep the click impulse independent of the number of slots crossed.
 4. **Match the map to the shape.** A circle is the zero-length spine case. A vertical capsule needs a vertical spine and the correct X/Y displacement channels. A rounded rectangle with a flatter corner profile needs normals from its own boundary. Do not resize a capsule texture until it merely fits the bounds. Inspect the corners over a moving divider.
 5. **Revalidate in the destination.** Measure the smallest supported container, longest localized labels, raised footprint, and scroll clearance. For paired controls choose one shared size that fits the tighter side. Start from the known timing, then check the perceived speed over the new travel distance. Do not scale durations by the width ratio automatically.
 

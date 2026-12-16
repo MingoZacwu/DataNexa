@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   CircleDashed,
+  Coffee,
   Database,
   Download,
   ExternalLink,
@@ -33,6 +34,7 @@ import {
   SearchCheck, ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  SlidersHorizontal,
   Sparkle,
   Square,
   SquareArrowUpRight,
@@ -48,8 +50,9 @@ import type { AppSnapshot, AuditEvent, DatabaseType, ImportJdbcDriverInput, Inst
 import type { UpdateState } from "../../lib/updater";
 import type { EffectiveTheme, SettingsTab, ThemeMode } from "../../app/types";
 import { updateScrollFade, useScrollFade } from "../../app/utils";
-import { Field, IconTooltip, SwitchField } from "../../components/ui";
+import { Field, IconTooltip, StatusPill, SwitchField } from "../../components/ui";
 import { ThemeModeControl } from "../../components/chrome";
+import { LiquidGlassDock } from "../../components/liquid-glass/LiquidGlassDock";
 import { EncryptionPasswordDialog } from "./EncryptionPasswordDialog";
 
 const APP_VERSION = appConfig.version;
@@ -59,6 +62,31 @@ const AUDIT_RETENTION_DAY_OPTIONS = [3, 7, 15, 30];
 // Number of clicks on the about-page version badge that reveal the hidden
 // debug options panel, mirroring the classic developer-mode gesture.
 const DEBUG_OPTIONS_UNLOCK_TAPS = 5;
+
+function SettingsLayout({ t, tab, onTabChange, children }: {
+  t: I18nMessages;
+  tab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
+  children: ReactNode;
+}) {
+  const tabs = [
+    { id: "general", icon: SlidersHorizontal, label: t.settings.general },
+    { id: "security", icon: ShieldCheck, label: t.settings.security },
+    { id: "drivers", icon: Coffee, label: t.settings.driverManagement },
+    { id: "storage", icon: HardDrive, label: t.settings.storageTab, title: t.settings.storagePerformance },
+    { id: "about", icon: Info, label: t.settings.about }
+  ] as const;
+  const index = tabs.findIndex((item) => item.id === tab);
+  return (
+    <section className="settings-page liquid-glass-dock-host">
+      <LiquidGlassDock panelId="settings-content" label={t.nav.settings} tabs={tabs} index={index}
+        scrollSelector=".settings-stack" onChange={(next) => onTabChange(tabs[next].id)} />
+      <div id="settings-content" role="tabpanel" aria-labelledby={`settings-content-tab-${index}`}>
+        {children}
+      </div>
+    </section>
+  );
+}
 
 export function SettingsView({
   t,
@@ -281,25 +309,7 @@ export function SettingsView({
   const bearerAuthEnabled = server.require_token;
 
   return (
-    <section className="settings-page">
-      <div className="settings-tabs">
-        <button type="button" className={clsx(tab === "general" && "active")} onClick={() => onTabChange("general")}>
-          {t.settings.general}
-        </button>
-        <button type="button" className={clsx(tab === "security" && "active")} onClick={() => onTabChange("security")}>
-          {t.settings.security}
-        </button>
-        <button type="button" className={clsx("jdbc-support-tab", tab === "drivers" && "active")} onClick={() => onTabChange("drivers")}>
-          <span>{t.settings.driverManagement}</span>
-          <span className="settings-tab-badge">{t.settings.preview}</span>
-        </button>
-        <button type="button" className={clsx(tab === "storage" && "active")} onClick={() => onTabChange("storage")}>
-          {t.settings.storagePerformance}
-        </button>
-        <button type="button" className={clsx(tab === "about" && "active")} onClick={() => onTabChange("about")}>
-          {t.settings.about}
-        </button>
-      </div>
+    <SettingsLayout t={t} tab={tab} onTabChange={onTabChange}>
 
       {/* Key each tab's root by the tab id: without it React keeps the same
           scroll container when moving between the general/security/about
@@ -1072,7 +1082,7 @@ export function SettingsView({
           </section>
         </div>
       )}
-    </section>
+    </SettingsLayout>
   );
 }
 
@@ -1286,8 +1296,9 @@ function DriverManagement({
 
       <section className="panel">
         <div className="driver-section-heading">
-          <div>
+          <div className="jdbc-driver-title">
             <h2>{t.settings.jdbcDrivers}</h2>
+            <StatusPill tone="blue" label={t.settings.preview} />
           </div>
           <div className="driver-heading-actions">
             <button type="button" className="button ghost" onClick={() => setLocalDialogOpen(true)} disabled={busy || !runtime?.available}>

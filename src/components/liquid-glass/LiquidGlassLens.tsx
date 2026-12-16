@@ -30,9 +30,9 @@ function displacementMap(width: number, height: number) {
   return canvas.toDataURL();
 }
 
-export function AccessLens({ blur = 0 }: { blur?: number }) {
+export function LiquidGlassLens({ blur = 0 }: { blur?: number }) {
   const padding = scale / 2 + 3 * blur;
-  const id = `access-lens-${useId().replace(/:/g, "")}`;
+  const id = `liquid-glass-lens-${useId().replace(/:/g, "")}`;
   const svg = useRef<SVGSVGElement>(null);
   useEffect(() => {
     if (!CSS.supports("backdrop-filter", "url(#lens)") || !window.SVGFEDisplacementMapElement) return;
@@ -53,7 +53,7 @@ export function AccessLens({ blur = 0 }: { blur?: number }) {
       map.setAttribute("width", String(width));
       map.setAttribute("height", String(height));
       map.setAttribute("href", image);
-      element.style.setProperty("--access-lens", `url(#${id})`);
+      element.style.setProperty("--liquid-glass-lens", `url(#${id})`);
       element.setAttribute("data-refractive", "");
     });
     observer.observe(element);
@@ -61,7 +61,7 @@ export function AccessLens({ blur = 0 }: { blur?: number }) {
       observer.disconnect();
       map.removeEventListener("error", fallback);
       fallback();
-      element.style.removeProperty("--access-lens");
+      element.style.removeProperty("--liquid-glass-lens");
     };
   }, [id, padding]);
 

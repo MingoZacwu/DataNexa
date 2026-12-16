@@ -10,9 +10,8 @@ import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from
 import { DATABASE_LOGOS } from "../../app/assets";
 import { toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
-import { AccessDock } from "./AccessDock";
+import { LiquidGlassDock } from "../../components/liquid-glass/LiquidGlassDock";
 import { AccessListEmpty } from "./AccessListEmpty";
-import "./access-dock.css";
 
 type PermissionTab = "connections" | "tools";
 type TokenDialogMode = "create" | "rename" | "rotate" | "delete" | null;
@@ -85,7 +84,7 @@ export function AccessControlView({
 
   return (
     <>
-      <section className="access-workbench">
+      <section className="access-workbench liquid-glass-dock-host">
         <AccessPanel kind="subjects" t={t} locale={locale} index={subject === "tokens" ? 0 : 1} onChange={(index) => {
           setSubject(index === 0 ? "tokens" : "plugins");
           if (index === 1) void plugins.refresh();
@@ -207,7 +206,8 @@ function AccessPanel({ kind, t, locale, index, onChange, children }: {
       <div className="access-tab-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${index}`}>
         {children}
       </div>
-      <AccessDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
+      <LiquidGlassDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
+        scrollSelector=".page-scroll-list:not([hidden])"
         tabs={subjects ? [
           { icon: KeyRound, label: t.access.tokenTab, title: t.access.mcpTokens },
           { icon: Plug, label: t.access.pluginTab, title: pluginMessages(locale).title }
@@ -334,7 +334,7 @@ function WriteToolGroup({ t, locale, tools, token, busy, onChange }: { t: I18nMe
     <div className="access-write-group">
       <div className={clsx("access-permission-row", "access-write-group-row", busy && "disabled")}>
         <span className={clsx("tool-icon", globallyOff ? "globally-disabled" : !allowed && "denied")}><PenLine size={16} /></span>
-        <span className="permission-copy"><strong>{wt.title}</strong><code>{t.access.writeGroupDetail}</code></span>
+        <span className="permission-copy"><strong>{wt.title}</strong></span>
         <Switch.Root className="switch" checked={allowed} disabled={busy || globallyOff} onCheckedChange={onChange} aria-label={wt.groupToggle}><Switch.Thumb className="switch-thumb" /></Switch.Root>
       </div>
       {tools.map((tool) => {

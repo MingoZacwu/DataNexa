@@ -1177,66 +1177,10 @@ p {
   grid-column: 1 / -1;
 }
 
-.settings-page {
-  display: grid;
-  gap: 12px;
-}
-
-.settings-tabs {
-  display: inline-flex;
-  width: fit-content;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.settings-tabs button {
-  min-width: 78px;
-  min-height: 30px;
-  border: 0;
-  border-radius: 6px;
-  color: var(--muted);
-  background: transparent;
-  font-weight: 700;
-}
-
-.settings-tabs button.active {
-  color: var(--blue);
-  background: var(--surface-strong);
-  box-shadow: var(--soft-shadow);
-}
-
-.settings-tabs .jdbc-support-tab {
+.jdbc-driver-title {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-/* The label yields first if the tab is ever narrower than its content, so the
-   badge can never be pushed outside the tab. */
-.settings-tabs .jdbc-support-tab > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.settings-tab-badge {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  min-height: 18px;
-  padding: 0 5px;
-  border: 1px solid color-mix(in srgb, var(--blue) 20%, transparent);
-  border-radius: 999px;
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 8%, transparent);
-  font-size: 10px;
-  line-height: 1;
-  font-weight: 700;
+  gap: 8px;
 }
 
 .settings-stack {
@@ -3858,13 +3802,13 @@ pre {
 .access-permission-row.disabled { opacity: .55; }
 /* The restricted-write group on the Access page mirrors the Tools-page tree:
    one switch on the group row, the three tools hanging below on dashed branches. */
-.access-write-group-row { position: relative; }
-.access-write-group-row::after { content: ""; position: absolute; left: 31px; top: calc(50% + 15px); bottom: 0; border-left: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
-.access-write-group-item { position: relative; min-height: 57px; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 10px; margin-left: 31px; padding: 8px 16px 8px 26px; border-bottom: 1px solid var(--line); transition: opacity 160ms ease; }
-.access-write-group-item:last-child { border-bottom: 0; }
+.access-write-group { border-bottom: 1px solid var(--line); }
+.access-write-group-row { position: relative; min-height: 46px; padding-top: 5px; padding-bottom: 5px; border-bottom: 0; }
+.access-write-group-row::after { content: ""; position: absolute; left: 31px; top: calc(50% + 17px); bottom: 0; border-left: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
+.access-write-group-item { position: relative; min-height: 46px; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 10px; margin-left: 31px; padding: 5px 16px 5px 26px; transition: opacity 160ms ease; }
 .access-write-group-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
-.access-write-group-item:last-child::before { bottom: calc(100% - 28px); }
-.access-write-group-item::after { content: ""; position: absolute; left: 0; top: 28px; width: 22px; border-top: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
+.access-write-group-item:last-child::before { bottom: 50%; }
+.access-write-group-item::after { content: ""; position: absolute; left: 0; top: 50%; width: 22px; border-top: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
 .access-write-group-item .permission-copy code { color: var(--muted); }
 .access-write-group-item.disabled { opacity: .55; }
 .access-write-group-item.disabled .tool-icon { filter: grayscale(1); }

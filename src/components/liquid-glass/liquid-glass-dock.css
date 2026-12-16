@@ -1,11 +1,12 @@
-.access-workbench {
-  --dock-width: 184px;
+.liquid-glass-dock-host,
+.liquid-glass-dock {
   --dock-height: 56px;
   --dock-bottom: 16px;
   --dock-clearance: calc(var(--dock-height) + var(--dock-bottom) + 16px);
 }
 
-.access-dock {
+.liquid-glass-dock {
+  --dock-slot: 88px;
   --tint: 248 252 255;
   --mist: .18;
   --fallback-blur: 3px;
@@ -14,17 +15,16 @@
   --accent: #075ee5;
   --highlight: rgba(255, 255, 255, .94);
   --reflection: rgba(255, 255, 255, .42);
-  position: absolute;
+  position: fixed;
   z-index: 2;
-  bottom: var(--dock-bottom);
-  inset-inline: 0;
-  margin-inline: auto;
-  width: var(--dock-width);
+  bottom: calc(100% - var(--panel-bottom) + var(--dock-bottom));
+  translate: -50% 0;
+  width: max-content;
   height: var(--dock-height);
   padding: 4px;
   border-radius: 100px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--dock-count), var(--dock-slot));
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
@@ -33,7 +33,7 @@
               0 15px 27px -9px rgb(var(--shade) / .25), 0 0 0 .6px rgb(var(--shade) / .08);
 }
 
-:root.dark .access-dock {
+:root.dark .liquid-glass-dock {
   --tint: 30 43 62;
   --mist: .30;
   --selection: rgba(230, 232, 237, .16);
@@ -44,16 +44,16 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .access-dock:is([data-dragging], [data-floating], :has(button:active)) {
+  .liquid-glass-dock:is([data-dragging], [data-floating], :has(button:active)) {
     transform: translateY(-2px) scale(1.025);
     box-shadow: 0 2px 3px rgb(var(--shade) / .10), 0 8px 16px -4px rgb(var(--shade) / .18),
                 0 19px 32px -9px rgb(var(--shade) / .29), 0 0 0 .6px rgb(var(--shade) / .08);
   }
 }
 
-.access-dock-glint,
-.access-dock::before,
-.access-dock::after {
+.liquid-glass-dock-glint,
+.liquid-glass-dock::before,
+.liquid-glass-dock::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -61,41 +61,41 @@
   pointer-events: none;
 }
 
-.access-dock::before {
+.liquid-glass-dock::before {
   background: linear-gradient(158deg, var(--reflection), transparent 40%, transparent 76%, var(--reflection)), rgb(var(--tint) / var(--mist));
   -webkit-backdrop-filter: blur(var(--fallback-blur)) saturate(170%);
   backdrop-filter: blur(var(--fallback-blur)) saturate(170%);
   box-shadow: inset 0 2px 5px rgb(var(--shade) / .10), inset 0 -3px 8px var(--reflection);
 }
 
-.access-dock[data-refractive]::before {
-  backdrop-filter: var(--access-lens) saturate(170%);
+.liquid-glass-dock[data-refractive]::before {
+  backdrop-filter: var(--liquid-glass-lens) saturate(170%);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .access-dock::before { background: rgb(var(--tint) / .94); }
+  .liquid-glass-dock::before { background: rgb(var(--tint) / .94); }
 }
 
-.access-dock-glint {
+.liquid-glass-dock-glint {
   background: radial-gradient(100px 38px at var(--glint) 0, var(--reflection), transparent 95%);
   opacity: 0;
   transition: opacity .28s ease-out;
 }
 
-.access-dock[data-glint] .access-dock-glint {
+.liquid-glass-dock[data-glint] .liquid-glass-dock-glint {
   opacity: 1;
   transition-duration: .12s;
 }
 
-.access-dock::after {
+.liquid-glass-dock::after {
   box-shadow: inset 0 1.5px 1px var(--highlight), inset 1.5px 0 1px var(--reflection),
               inset -1.5px -1px 1px var(--reflection), inset 0 -1px .5px var(--glass-edge);
 }
 
-.access-slider {
+.liquid-glass-slider {
   position: absolute;
   inset: 4px auto 4px 4px;
-  width: calc(50% - 4px);
+  width: var(--dock-slot);
   border-radius: inherit;
   pointer-events: none;
   background: var(--selection);
@@ -104,21 +104,20 @@
   transition: translate .38s cubic-bezier(.24,.96,.28,1.12), background .16s, box-shadow .16s;
 }
 
-.access-dock[data-index="1"] { --rest: 100%; }
-.access-dock [aria-selected="true"] { cursor: grab; }
-.access-dock[data-pointer-input] button:focus-visible { outline: none; }
-.access-dock[data-dragging], .access-dock[data-dragging] button { cursor: grabbing; }
+.liquid-glass-dock [aria-selected="true"] { cursor: grab; }
+.liquid-glass-dock[data-pointer-input] button:focus-visible { outline: none; }
+.liquid-glass-dock[data-dragging], .liquid-glass-dock[data-dragging] button { cursor: grabbing; }
 
-.access-dock:is([data-dragging], [data-floating]) .access-slider {
+.liquid-glass-dock:is([data-dragging], [data-floating]) .liquid-glass-slider {
   z-index: 2;
   background: transparent;
   box-shadow: none;
   transition-property: translate;
 }
 
-.access-dock[data-dragging] .access-slider { transition: none; }
+.liquid-glass-dock[data-dragging] .liquid-glass-slider { transition: none; }
 
-.access-slider-glass {
+.liquid-glass-slider-lens {
   position: absolute;
   inset: -11px -8px;
   border-radius: inherit;
@@ -131,10 +130,10 @@
   transition: transform .24s cubic-bezier(.22,.9,.3,1.16), opacity .12s;
 }
 
-.access-slider-glass[data-refractive] { backdrop-filter: var(--access-lens); }
-.access-dock:is([data-dragging], [data-floating]) .access-slider-glass { opacity: 1; transform: scale(1); }
+.liquid-glass-slider-lens[data-refractive] { backdrop-filter: var(--liquid-glass-lens); }
+.liquid-glass-dock:is([data-dragging], [data-floating]) .liquid-glass-slider-lens { opacity: 1; transform: scale(1); }
 
-.access-dock button {
+.liquid-glass-dock button {
   position: relative;
   z-index: 1;
   display: flex;
@@ -155,18 +154,18 @@
   transition: color .2s;
 }
 
-.access-dock button svg {
+.liquid-glass-dock button svg {
   stroke-width: 2;
   filter: drop-shadow(0 1px 2px rgb(var(--tint) / .95));
   transition: transform .26s;
 }
 
-.access-dock:not([data-dragging]) button:hover svg { transform: translateY(-1px) scale(1.06); }
-.access-dock:not([data-dragging]) button:active svg { transform: scale(.92); }
-.access-dock:not([data-dragging]) [aria-selected="true"], .access-dock [data-preview] { color: var(--accent); }
-.access-dock:not([data-dragging]) [aria-selected="true"] svg, .access-dock [data-preview] svg { stroke-width: 2.2; }
-.access-dock [data-preview] svg { transform: scale(1.09); }
+.liquid-glass-dock:not([data-dragging]) button:hover svg { transform: translateY(-1px) scale(1.06); }
+.liquid-glass-dock:not([data-dragging]) button:active svg { transform: scale(.92); }
+.liquid-glass-dock:not([data-dragging]) [aria-selected="true"], .liquid-glass-dock [data-preview] { color: var(--accent); }
+.liquid-glass-dock:not([data-dragging]) [aria-selected="true"] svg, .liquid-glass-dock [data-preview] svg { stroke-width: 2.2; }
+.liquid-glass-dock [data-preview] svg { transform: scale(1.09); }
 
 @media (prefers-reduced-motion: reduce) {
-  .access-dock, .access-dock * { transition: none !important; }
+  .liquid-glass-dock, .liquid-glass-dock * { transition: none !important; }
 }

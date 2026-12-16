@@ -1,9 +1,11 @@
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { AccessLens } from "./AccessLens";
+import { LiquidGlassLens } from "./LiquidGlassLens";
+import "./liquid-glass-dock.css";
 
-type DockTab = { label: string; title: string; icon: LucideIcon };
-type Drag = { pointerId: number; origin: number; position: number; travel: number; target: number };
+type DockTab = { label: string; title?: string; icon: LucideIcon };
+type Drag = { pointerId: number; origin: number; position: number; slot: number; target: number };
 type Spring = { value: number; velocity: number };
 
 function step(spring: Spring, dt: number) {
@@ -49,10 +51,11 @@ function createJelly(slider: HTMLElement, reducedMotion: MediaQueryList) {
   };
 }
 
-export function AccessDock({ panelId, label, tabs, index, onChange }: {
+export function LiquidGlassDock({ panelId, label, tabs, index, onChange, scrollSelector }: {
   panelId: string;
   label: string;
-  tabs: [DockTab, DockTab];
+  tabs: readonly DockTab[];
+  scrollSelector: string;
   index: number;
   onChange: (index: number) => void;
 }) {
@@ -61,6 +64,37 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
   const drag = useRef<Drag | null>(null);
   const jelly = useRef<ReturnType<typeof createJelly>>();
   const floatTimer = useRef<number>();
+
+  useLayoutEffect(() => {
+    const panel = document.getElementById(panelId)!;
+    const dock = dockRef.current!;
+    const stage = panel.closest(".view-stage");
+    let frame = 0;
+
+    function positionDock() {
+      const bounds = panel.getBoundingClientRect();
+      dock.style.left = `${bounds.left + bounds.width / 2}px`;
+      dock.style.setProperty("--panel-bottom", `${bounds.bottom}px`);
+    }
+
+    // ResizeObserver does not report the stage's entrance transform.
+    function followEntrance() {
+      positionDock();
+      if (stage?.getAnimations().some((animation) => animation.playState === "running")) {
+        frame = requestAnimationFrame(followEntrance);
+      }
+    }
+
+    followEntrance();
+    const observer = new ResizeObserver(positionDock);
+    observer.observe(panel);
+    window.addEventListener("resize", positionDock);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", positionDock);
+    };
+  }, [panelId]);
 
   function holdGlass(duration: number) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -72,11 +106,12 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
 
   function moveSlider(clientX: number) {
     const current = drag.current!;
-    const position = Math.max(0, Math.min(current.travel, clientX - current.origin));
+    const travel = current.slot * (tabs.length - 1);
+    const position = Math.max(0, Math.min(travel, clientX - current.origin));
     jelly.current?.push(position - current.position);
     current.position = position;
-    const progress = position / current.travel;
-    current.target = progress >= .5 ? 1 : 0;
+    const progress = position / current.slot;
+    current.target = Math.round(progress);
     const dock = dockRef.current!;
     dock.style.setProperty("--progress", `${progress * 100}%`);
     dock.querySelectorAll("button").forEach((button, i) => button.toggleAttribute("data-preview", i === current.target));
@@ -101,9 +136,9 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
     event.preventDefault();
     window.clearTimeout(floatTimer.current);
     delete dock.dataset.floating;
-    const travel = sliderRef.current!.offsetWidth;
-    const position = index * travel;
-    drag.current = { pointerId: event.pointerId, origin: event.clientX - position, position, travel, target: index };
+    const slot = sliderRef.current!.offsetWidth;
+    const position = index * slot;
+    drag.current = { pointerId: event.pointerId, origin: event.clientX - position, position, slot, target: index };
     dock.setPointerCapture(event.pointerId);
     dock.dataset.dragging = "";
     moveSlider(event.clientX);
@@ -129,7 +164,7 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
     }
     function wheel(event: WheelEvent) {
       if (event.ctrlKey || !event.deltaY) return;
-      const page = document.getElementById(panelId)?.querySelector<HTMLElement>(".page-scroll-list:not([hidden])");
+      const page = document.getElementById(panelId)?.querySelector<HTMLElement>(scrollSelector);
       if (!page || page.scrollHeight <= page.clientHeight) return;
       event.preventDefault();
       page.scrollTop += event.deltaY * [1, 16, page.clientHeight][event.deltaMode];
@@ -148,10 +183,12 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
       window.clearTimeout(floatTimer.current);
       jelly.current?.dispose();
     };
-  }, [panelId]);
+  }, [panelId, scrollSelector]);
 
-  return (
-    <nav ref={dockRef} className="access-dock" role="tablist" aria-label={label} data-index={index}
+  // The panel anchors the dock, but its scroll and clipping boundaries must not contain the shadow.
+  return createPortal(
+    <nav ref={dockRef} className="liquid-glass-dock" role="tablist" aria-label={label}
+      style={{ "--dock-count": tabs.length, "--rest": `${index * 100}%` } as CSSProperties}
       onPointerEnter={updateGlint}
       onPointerDown={startDrag}
       onPointerMove={(event) => {
@@ -170,28 +207,32 @@ export function AccessDock({ panelId, label, tabs, index, onChange }: {
         if (target !== index) onChange(target);
         event.currentTarget.querySelectorAll("button")[target].focus({ preventScroll: true });
       }}>
-      <AccessLens blur={3} />
-      <span className="access-dock-glint" aria-hidden="true" />
-      <span className="access-slider" ref={sliderRef} aria-hidden="true"><span className="access-slider-glass"><AccessLens /></span></span>
+      <LiquidGlassLens blur={3} />
+      <span className="liquid-glass-dock-glint" aria-hidden="true" />
+      <span className="liquid-glass-slider" ref={sliderRef} aria-hidden="true">
+        <span className="liquid-glass-slider-lens"><LiquidGlassLens /></span>
+      </span>
       {tabs.map(({ icon: Icon, label, title }, i) => (
-        <button type="button" key={i} id={`${panelId}-tab-${i}`} role="tab" aria-label={title} aria-controls={panelId}
+        <button type="button" key={i} id={`${panelId}-tab-${i}`} role="tab" aria-label={title ?? label} aria-controls={panelId}
           aria-selected={index === i} tabIndex={index === i ? 0 : -1}
           onClick={() => {
             if (drag.current || index === i) return;
             holdGlass(260);
-            jelly.current?.push((i - index) * 16);
+            jelly.current?.push(Math.sign(i - index) * 16);
             onChange(i);
           }}
           onKeyDown={(event) => {
             if (drag.current || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - i;
+            const direction = event.key === "ArrowRight" ? 1 : -1;
+            const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (i + direction + tabs.length) % tabs.length;
             if (next !== index) onChange(next);
             dockRef.current!.querySelectorAll("button")[next].focus();
           }}>
           <Icon size={20} aria-hidden="true" />{label}
         </button>
       ))}
-    </nav>
+    </nav>,
+    document.body
   );
 }
