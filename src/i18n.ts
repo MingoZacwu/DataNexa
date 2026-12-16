@@ -598,8 +598,7 @@ const zhCN = {
     revokeWriteTables: "受控写入开关会被关闭，已选择的可写表白名单会被清空。",
     revokeWriteGrants: "所有访问令牌在该连接上的 INSERT、UPDATE、DELETE 写入授权会被移除。",
     revokeWriteRestore: "这些规则不会自动恢复；保存后需在「写入中心」重新选择白名单表，并为各令牌重新授权。",
-    revokeWriteReason: "本次触发原因：{fields}",
-    revokeWriteConfirm: "保存并撤销授权"
+    revokeWriteConfirm: "撤销授权并保存"
   },
   status: {
     allowed: "允许",
@@ -1250,8 +1249,7 @@ const en: I18nMessages = {
     revokeWriteTables: "Restricted writes will be turned off and the writable table allowlist will be cleared.",
     revokeWriteGrants: "All access tokens' INSERT, UPDATE, and DELETE grants on this connection will be removed.",
     revokeWriteRestore: "These rules will not be restored automatically; re-select the writable tables and re-grant each token in Write Center after saving.",
-    revokeWriteReason: "Triggered by: {fields}",
-    revokeWriteConfirm: "Save and revoke grants"
+    revokeWriteConfirm: "Revoke grants and save"
   },
   status: {
     allowed: "Allowed",

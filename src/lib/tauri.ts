@@ -9,7 +9,6 @@ import type {
   ConnectionDiagnostics,
   ConnectionFileInspection,
   ConnectionInput,
-  ConnectionWriteImpact,
   DatabaseType,
   ImportConnectionsResult,
   ImportJdbcDriverInput,
@@ -102,7 +101,7 @@ const mockSnapshot: AppSnapshot = {
   startup_error: null,
   auto_start_status: "disabled",
   audit_migration: { status: "ready" },
-  access_tokens: [{ id: "preview-token", name: "Codex", enabled: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), last_used_at: new Date().toISOString(), denied_connections: [], denied_tools: [], write_grants: [] }],
+  access_tokens: [{ id: "preview-token", name: "Codex", enabled: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), last_used_at: new Date().toISOString(), denied_connections: [], denied_tools: [], write_grants: [{ connection_id: "local_mysql", operation: "update" }] }],
   pending_write_approvals: 0,
   config: {
     version: 1,
@@ -164,8 +163,8 @@ const mockSnapshot: AppSnapshot = {
         username: "readonly_user",
         credential_ref: "vault://local_mysql",
         ssl_mode: "prefer",
-        write_enabled: false,
-        write_tables: [],
+        write_enabled: true,
+        write_tables: [{ schema: "demo_workspace", table: "demo_orders" }],
         max_rows: 500,
         query_timeout_ms: 8000,
         max_connections: 1,
@@ -477,23 +476,35 @@ function applyMockMutation<T>(name: string, args: Record<string, unknown> | unde
     case "preview_connection_write_impact": {
       const payload = input.input as ConnectionInput;
       const previous = mockSnapshot.config.connections.find((connection) => connection.id === payload.connection.id);
-      if (!previous) return { fields: [], has_write_rules: false } as T;
+      if (!previous) return false as T;
+      const hasWriteConfig = previous.write_tables.length > 0 || mockSnapshot.access_tokens.some((token) => token.write_grants.some((grant) => grant.connection_id === previous.id));
+      if (!hasWriteConfig) return false as T;
       const next = payload.connection;
-      const fields: string[] = [];
-      if (previous.type !== next.type) fields.push("type");
-      if (previous.database !== next.database) fields.push("database");
-      if ((previous.host ?? null) !== (next.host ?? null)) fields.push("host");
-      if ((previous.port ?? null) !== (next.port ?? null)) fields.push("port");
-      if ((previous.username ?? null) !== (next.username ?? null)) fields.push("username");
-      if ((previous.ssl_mode ?? null) !== (next.ssl_mode ?? null)) fields.push("sslMode");
-      if ((payload.password ?? "").length > 0 || (payload.clear_password && previous.credential_ref != null)) fields.push("credential");
-      const hasWriteRules = previous.write_enabled || previous.write_tables.length > 0 || mockSnapshot.access_tokens.some((token) => token.write_grants.some((grant) => grant.connection_id === previous.id));
-      return { fields, has_write_rules: hasWriteRules } as T;
+      return (previous.type !== next.type
+        || previous.database !== next.database
+        || (previous.host ?? null) !== (next.host ?? null)
+        || (previous.port ?? null) !== (next.port ?? null)
+        || (previous.username ?? null) !== (next.username ?? null)
+        || (previous.ssl_mode ?? null) !== (next.ssl_mode ?? null)
+        || (payload.password ?? "").length > 0
+        || Boolean(payload.clear_password && previous.credential_ref != null)) as T;
     }
     case "upsert_connection": {
-      const connection = (input.input as ConnectionInput).connection;
-      const exists = mockSnapshot.config.connections.some((item) => item.id === connection.id);
-      mockSnapshot.config = { ...mockSnapshot.config, connections: exists ? mockSnapshot.config.connections.map((item) => item.id === connection.id ? { ...connection } : item) : [...mockSnapshot.config.connections, { ...connection }] };
+      const payload = input.input as ConnectionInput;
+      const connection = payload.connection;
+      const previous = mockSnapshot.config.connections.find((item) => item.id === connection.id);
+      const hasWriteConfig = previous != null && (previous.write_tables.length > 0 || mockSnapshot.access_tokens.some((token) => token.write_grants.some((grant) => grant.connection_id === previous.id)));
+      const revokes = hasWriteConfig && previous != null && (previous.type !== connection.type
+        || previous.database !== connection.database
+        || (previous.host ?? null) !== (connection.host ?? null)
+        || (previous.port ?? null) !== (connection.port ?? null)
+        || (previous.username ?? null) !== (connection.username ?? null)
+        || (previous.ssl_mode ?? null) !== (connection.ssl_mode ?? null)
+        || (payload.password ?? "").length > 0
+        || Boolean(payload.clear_password && previous.credential_ref != null));
+      const saved = revokes ? { ...connection, write_enabled: false, write_tables: [] } : { ...connection };
+      mockSnapshot.config = { ...mockSnapshot.config, connections: previous ? mockSnapshot.config.connections.map((item) => item.id === connection.id ? saved : item) : [...mockSnapshot.config.connections, saved] };
+      if (revokes) mockSnapshot.access_tokens = mockSnapshot.access_tokens.map((token) => ({ ...token, write_grants: token.write_grants.filter((grant) => grant.connection_id !== connection.id) }));
       break;
     }
     case "delete_connection": mockSnapshot.config = { ...mockSnapshot.config, connections: mockSnapshot.config.connections.filter((connection) => connection.id !== input.id) }; break;
@@ -760,7 +771,7 @@ export const api = {
   setMcpToolEnabled: (name: string, enabled: boolean) =>
     command<AppSnapshot>("set_mcp_tool_enabled", { name, enabled }, withToolEnabled(name, enabled)),
   previewConnectionWriteImpact: (input: ConnectionInput) =>
-    command<ConnectionWriteImpact>("preview_connection_write_impact", { input }, { fields: [], has_write_rules: false }),
+    command<boolean>("preview_connection_write_impact", { input }, false),
   upsertConnection: (input: ConnectionInput) =>
     command<AppSnapshot>("upsert_connection", { input }, mockSnapshot),
   deleteConnection: (id: string) => command<AppSnapshot>("delete_connection", { id }, mockSnapshot),

@@ -50,6 +50,7 @@
     "allow-inspect-connection-file",
     "allow-set-mcp-tool-enabled",
     "allow-set-window-material-theme",
+    "allow-preview-connection-write-impact",
     "allow-upsert-connection",
     "allow-delete-connection",
     "allow-set-connection-enabled",

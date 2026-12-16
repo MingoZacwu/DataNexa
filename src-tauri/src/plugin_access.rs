@@ -627,6 +627,28 @@ impl PluginAccess {
         Ok(())
     }
 
+    /// Removes every write grant bound to one connection after its target
+    /// changed or the connection was deleted.
+    pub fn clear_connection_write_grants(&self, connection_id: &str) -> Result<(), AccessError> {
+        let mut store = self.lock()?;
+        let mut grants = store.grants.clone();
+        let mut changed = false;
+        for stored in grants.values_mut() {
+            if stored.grant.write_grants.remove(connection_id).is_some() {
+                if !stored.grant.is_deleted() {
+                    stored.grant.revision = stored.grant.revision.saturating_add(1);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        self.persist(&grants)?;
+        store.grants = grants;
+        Ok(())
+    }
+
     fn apply_permissions(
         grants: &mut BTreeMap<String, StoredGrant>,
         id: &str,

@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import clsx from "clsx";
-import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
+import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, ShieldMinus, Trash2, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import brandLogoUrl from "../resources/datanexa.png";
@@ -77,7 +77,7 @@ function App() {
   const [editing, setEditing] = useState<ConnectionConfig | null>(null);
   const [password, setPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
-  const [revokeConfirm, setRevokeConfirm] = useState<string[] | null>(null);
+  const [revokeWriteOpen, setRevokeWriteOpen] = useState(false);
   // Counts in-flight requests per scope so overlapping ones keep that scope busy
   // until the last of them settles.
   const [busyScopes, setBusyScopes] = useState<ReadonlyMap<BusyScope, number>>(() => new Map());
@@ -576,31 +576,17 @@ function App() {
     setEditing({ ...connection });
   }
 
-  function formatWriteChangeFields(fields: string[]) {
-    const labels: Record<string, string> = {
-      type: t.connectionDialog.databaseType,
-      database: t.connectionDialog.database,
-      host: t.connectionDialog.host,
-      port: t.connectionDialog.port,
-      username: t.connectionDialog.username,
-      sslMode: t.connectionDialog.sslMode,
-      credential: t.connectionDialog.password
-    };
-    return formatList(locale, fields.map((field) => labels[field] ?? field));
-  }
-
   async function saveConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editing) return;
     beginBusy("connections");
     try {
-      const impact = await api.previewConnectionWriteImpact({
+      if (await api.previewConnectionWriteImpact({
         connection: editing,
         password: password.length > 0 ? password : null,
         clear_password: clearPassword
-      });
-      if (impact.has_write_rules && impact.fields.length > 0) {
-        setRevokeConfirm(impact.fields);
+      })) {
+        setRevokeWriteOpen(true);
         return;
       }
       await submitConnectionSave();
@@ -612,7 +598,7 @@ function App() {
   }
 
   async function confirmRevokeSave() {
-    if (!revokeConfirm) return;
+    if (!revokeWriteOpen) return;
     beginBusy("connections");
     try {
       await submitConnectionSave();
@@ -634,7 +620,7 @@ function App() {
       });
       applySnapshot(next);
       setEditing(null);
-      setRevokeConfirm(null);
+      setRevokeWriteOpen(false);
       setPassword("");
       setClearPassword(false);
       pushToast(t.toast.connectionSaved);
@@ -1558,14 +1544,14 @@ function App() {
           onClose={() => setEditing(null)}
         />
         <Dialog.Root
-          open={revokeConfirm !== null}
+          open={revokeWriteOpen}
           onOpenChange={(open) => {
-            if (!open && !isBusy("connections")) setRevokeConfirm(null);
+            if (!open && !isBusy("connections")) setRevokeWriteOpen(false);
           }}
         >
           <Dialog.Portal>
-            <Dialog.Overlay className="dialog-overlay" />
-            <Dialog.Content className="policy-dialog transfer-dialog">
+            <Dialog.Overlay className="dialog-overlay revoke-write-overlay" />
+            <Dialog.Content className="policy-dialog transfer-dialog revoke-write-dialog">
               <div className="dialog-titlebar">
                 <div>
                   <Dialog.Title>{t.connectionDialog.revokeWriteTitle}</Dialog.Title>
@@ -1583,17 +1569,12 @@ function App() {
                   <li>{t.connectionDialog.revokeWriteRestore}</li>
                 </ul>
               </div>
-              {revokeConfirm ? (
-                <p className="transfer-password-meta" style={{ marginTop: 12 }}>
-                  {formatMessage(t.connectionDialog.revokeWriteReason, { fields: formatWriteChangeFields(revokeConfirm) })}
-                </p>
-              ) : null}
               <footer className="transfer-dialog-actions">
                 <Dialog.Close asChild>
                   <button type="button" className="button ghost" disabled={isBusy("connections")}>{t.common.cancel}</button>
                 </Dialog.Close>
                 <button type="button" className="button danger-solid" disabled={isBusy("connections")} onClick={() => void confirmRevokeSave()}>
-                  <Trash2 size={16} />
+                  <ShieldMinus size={16} />
                   {t.connectionDialog.revokeWriteConfirm}
                 </button>
               </footer>

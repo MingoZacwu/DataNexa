@@ -1344,54 +1344,34 @@ pub async fn set_mcp_tool_enabled(
     snapshot(state.inner()).await.map_err(to_client_error)
 }
 
-/// Lists which connection fields changed in a way that revokes write grants.
-/// The write path binds grants to one database and credential, so a saved
+/// Whether saving this connection changes its write target or credential. The
+/// write path binds grants to one database and credential, so a saved
 /// connection with a different target cannot keep its previous grants.
-fn write_change_fields(
+fn write_target_changed(
     previous: &ConnectionConfig,
     next: &ConnectionConfig,
     credential_changed: bool,
     clear_password: bool,
-) -> Vec<&'static str> {
-    let mut fields = Vec::new();
-    if previous.kind != next.kind {
-        fields.push("type");
-    }
-    if previous.database != next.database {
-        fields.push("database");
-    }
-    if previous.host != next.host {
-        fields.push("host");
-    }
-    if previous.port != next.port {
-        fields.push("port");
-    }
-    if previous.username != next.username {
-        fields.push("username");
-    }
-    if previous.ssl_mode != next.ssl_mode {
-        fields.push("sslMode");
-    }
-    if credential_changed || (clear_password && previous.credential_ref.is_some()) {
-        fields.push("credential");
-    }
-    fields
+) -> bool {
+    previous.kind != next.kind
+        || previous.database != next.database
+        || previous.host != next.host
+        || previous.port != next.port
+        || previous.username != next.username
+        || previous.ssl_mode != next.ssl_mode
+        || credential_changed
+        || (clear_password && previous.credential_ref.is_some())
 }
 
-/// Describes what saving this connection would revoke, so the desktop app can
-/// warn before a destructive save. Re-entering the stored password is not a
-/// credential change and therefore keeps existing grants.
-#[derive(Debug, Serialize)]
-pub struct ConnectionWriteImpact {
-    pub fields: Vec<String>,
-    pub has_write_rules: bool,
-}
-
+/// Returns whether saving this connection would revoke configured write grants,
+/// so the desktop app can warn before a destructive save. Re-entering the stored
+/// password is not a credential change; connections with no writable tables or
+/// token/plugin write grants have nothing to revoke.
 #[tauri::command]
 pub async fn preview_connection_write_impact(
     state: State<'_, Arc<AppState>>,
     input: ConnectionInput,
-) -> Result<ConnectionWriteImpact, String> {
+) -> Result<bool, String> {
     let ConnectionInput {
         connection,
         password,
@@ -1410,10 +1390,7 @@ pub async fn preview_connection_write_impact(
             .cloned()
     };
     let Some(previous) = previous else {
-        return Ok(ConnectionWriteImpact {
-            fields: Vec::new(),
-            has_write_rules: false,
-        });
+        return Ok(false);
     };
     let trusted_ref = previous
         .credential_ref
@@ -1429,10 +1406,12 @@ pub async fn preview_connection_write_impact(
         (Some(_), None) => true,
         _ => false,
     };
-    let fields = write_change_fields(&previous, &connection, credential_changed, clear_password)
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    if !write_target_changed(&previous, &connection, credential_changed, clear_password) {
+        return Ok(false);
+    }
+    if !previous.write_tables.is_empty() {
+        return Ok(true);
+    }
     let has_token_grants = state
         .access
         .list()
@@ -1445,12 +1424,18 @@ pub async fn preview_connection_write_impact(
                 .iter()
                 .any(|grant| grant.connection_id == previous.id)
         });
-    let has_write_rules =
-        previous.write_enabled || !previous.write_tables.is_empty() || has_token_grants;
-    Ok(ConnectionWriteImpact {
-        fields,
-        has_write_rules,
-    })
+    if has_token_grants {
+        return Ok(true);
+    }
+    if !state.plugin_access.is_available() {
+        return Ok(false);
+    }
+    Ok(state
+        .plugin_access
+        .list()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .any(|grant| grant.write_grants.contains_key(&previous.id)))
 }
 
 #[tauri::command]
@@ -1501,13 +1486,10 @@ pub async fn upsert_connection(
             (Some(_), None) => true,
             _ => false,
         };
-        let changed_fields = existing
-            .as_ref()
-            .map(|previous| {
-                write_change_fields(previous, &connection, credential_changed, clear_password)
-            })
-            .unwrap_or_default();
-        if !changed_fields.is_empty() {
+        let target_changed = existing.as_ref().is_some_and(|previous| {
+            write_target_changed(previous, &connection, credential_changed, clear_password)
+        });
+        if target_changed {
             // A grant is for a particular database and credential, not a reusable name.
             connection.write_enabled = false;
             connection.write_tables.clear();
@@ -1516,6 +1498,19 @@ pub async fn upsert_connection(
                 .clear_connection_write_grants(&connection.id)
                 .await
                 .map_err(to_client_error)?;
+            if state.plugin_access.is_available() {
+                state
+                    .plugin_access
+                    .clear_connection_write_grants(&connection.id)
+                    .map_err(|error| error.to_string())?;
+            }
+            debug_log::info(
+                "connection",
+                format_args!(
+                    "write grants revoked after connection target change (id={})",
+                    connection.id
+                ),
+            );
         }
 
         connection.credential_ref = if clear_password {
@@ -1627,6 +1622,12 @@ pub async fn delete_connection(
         .clear_connection_write_grants(&id)
         .await
         .map_err(to_client_error)?;
+    if state.plugin_access.is_available() {
+        state
+            .plugin_access
+            .clear_connection_write_grants(&id)
+            .map_err(|error| error.to_string())?;
+    }
     let mut candidate = state.config.read().await.clone();
     let connection_name = candidate
         .connections

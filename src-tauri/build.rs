@@ -58,6 +58,7 @@ fn main() {
             "inspect_connection_file",
             "set_mcp_tool_enabled",
             "set_window_material_theme",
+            "preview_connection_write_impact",
             "upsert_connection",
             "delete_connection",
             "set_connection_enabled",

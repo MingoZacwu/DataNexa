@@ -2488,6 +2488,16 @@ textarea:focus-visible,
   width: min(620px, calc(100vw - 40px));
 }
 
+/* The write-revocation confirmation opens over the connection dialog, so its
+   overlay and content must stack above the dialog underneath. */
+.dialog-overlay.revoke-write-overlay {
+  z-index: 1002;
+}
+
+.policy-dialog.revoke-write-dialog {
+  z-index: 1003;
+}
+
 .transfer-password-form {
   display: grid;
   gap: 14px;
