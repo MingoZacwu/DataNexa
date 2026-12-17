@@ -10,7 +10,7 @@ import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from
 import { DATABASE_LOGOS } from "../../app/assets";
 import { toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
-import { LiquidGlassDock } from "../../components/liquid-glass/LiquidGlassDock";
+import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
 import { AccessListEmpty } from "./AccessListEmpty";
 
 type PermissionTab = "connections" | "tools";
@@ -84,7 +84,7 @@ export function AccessControlView({
 
   return (
     <>
-      <section className="access-workbench liquid-glass-dock-host">
+      <section className="access-workbench capsule-dock-host">
         <AccessPanel kind="subjects" t={t} locale={locale} index={subject === "tokens" ? 0 : 1} onChange={(index) => {
           setSubject(index === 0 ? "tokens" : "plugins");
           if (index === 1) void plugins.refresh();
@@ -206,7 +206,7 @@ function AccessPanel({ kind, t, locale, index, onChange, children }: {
       <div className="access-tab-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${index}`}>
         {children}
       </div>
-      <LiquidGlassDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
+      <CapsuleDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
         scrollSelector=".page-scroll-list:not([hidden])"
         tabs={subjects ? [
           { icon: KeyRound, label: t.access.tokenTab, title: t.access.mcpTokens },

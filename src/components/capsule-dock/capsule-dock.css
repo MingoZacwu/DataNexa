@@ -1,0 +1,190 @@
+.capsule-dock-host,
+.capsule-dock {
+  --dock-height: 56px;
+  --dock-bottom: 16px;
+  --dock-clearance: calc(var(--dock-height) + var(--dock-bottom) + 16px);
+}
+
+.capsule-dock {
+  --dock-slot: 88px;
+  --dock-inset: 4px;
+  --tint: 255 255 255;
+  --mist: .18;
+  --dock-filter: blur(14px) contrast(.72) brightness(1.14) saturate(210%);
+  --selection: rgba(64, 68, 77, .13);
+  --shade: 27 52 86;
+  --tab-ink: #546175;
+  --tab-accent: var(--blue);
+  --highlight: rgba(255, 255, 255, .94);
+  --reflection: rgba(255, 255, 255, .42);
+  --glint-color: rgb(95 143 220 / 10%);
+  position: fixed;
+  z-index: 2;
+  bottom: calc(100% - var(--panel-bottom) + var(--dock-bottom));
+  translate: -50% 0;
+  width: max-content;
+  height: var(--dock-height);
+  padding: var(--dock-inset);
+  border-radius: 100px;
+  display: grid;
+  grid-template-columns: repeat(var(--dock-count), var(--dock-slot));
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: transform .28s cubic-bezier(.24,.9,.32,1.12), box-shadow .26s;
+  box-shadow: 0 1px 2px rgb(var(--shade) / .12), 0 5px 11px -3px rgb(var(--shade) / .15),
+              0 15px 27px -9px rgb(var(--shade) / .25), 0 0 0 .6px rgb(var(--shade) / .08);
+}
+
+:root.dark .capsule-dock {
+  --tint: 52 52 52;
+  --mist: .30;
+  --dock-filter: blur(14px) brightness(1.18) saturate(240%);
+  --selection: rgba(230, 232, 237, .16);
+  --shade: 0 0 0;
+  --tab-ink: var(--ink);
+  --tab-accent: #8fbcff;
+  --highlight: rgba(238, 248, 255, .48);
+  --reflection: rgba(211, 234, 255, .14);
+  --glint-color: var(--reflection);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .capsule-dock:is([data-dragging], [data-floating], :has(button:active)) {
+    transform: translateY(-2px) scale(1.025);
+    box-shadow: 0 2px 3px rgb(var(--shade) / .10), 0 8px 16px -4px rgb(var(--shade) / .18),
+                0 19px 32px -9px rgb(var(--shade) / .29), 0 0 0 .6px rgb(var(--shade) / .08);
+  }
+}
+
+.capsule-dock-glint,
+.capsule-dock::before,
+.capsule-dock::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.capsule-dock::before {
+  background: linear-gradient(158deg, var(--reflection), transparent 40%, transparent 76%, var(--reflection)), rgb(var(--tint) / var(--mist));
+  -webkit-backdrop-filter: var(--dock-filter);
+  backdrop-filter: var(--dock-filter);
+  box-shadow: inset 0 2px 5px rgb(var(--shade) / .10), inset 0 -3px 8px var(--reflection);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .capsule-dock::before { background: rgb(var(--tint) / .94); }
+}
+
+.capsule-dock-glint {
+  background: radial-gradient(100px 38px at var(--glint) 0, var(--glint-color), transparent 95%);
+  opacity: 0;
+  transition: opacity .28s ease-out;
+}
+
+.capsule-dock[data-glint] .capsule-dock-glint {
+  opacity: 1;
+  transition-duration: .12s;
+}
+
+.capsule-dock::after {
+  box-shadow: inset 0 1.5px 1px var(--highlight), inset 1.5px 0 1px var(--reflection),
+              inset -1.5px -1px 1px var(--reflection), inset 0 -1px .5px var(--glass-edge);
+}
+
+.capsule-dock-slider {
+  position: absolute;
+  z-index: 1;
+  inset: var(--dock-inset) auto var(--dock-inset) var(--dock-inset);
+  width: var(--dock-slot);
+  pointer-events: none;
+  translate: var(--progress, var(--rest, 0%)) 0;
+  transition: translate .38s cubic-bezier(.24,.96,.28,1.12);
+}
+
+.capsule-dock [aria-selected="true"] { cursor: grab; }
+.capsule-dock[data-pointer-input] button:focus-visible { outline: none; }
+.capsule-dock[data-dragging], .capsule-dock[data-dragging] button { cursor: grabbing; }
+.capsule-dock[data-dragging] .capsule-dock-slider { transition: none; }
+
+.capsule-dock-surface {
+  --cap-radius: calc(var(--dock-height) / 2 - var(--dock-inset));
+  --lift-x: 1.30;
+  --lift-y: 1.46;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--cap-radius) / 50%;
+  background: var(--selection);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  box-shadow: inset 0 1px 1px var(--reflection), inset 0 -1px 2px rgb(var(--shade) / .045);
+  transition: transform .24s cubic-bezier(.22,.9,.3,1.16), border-radius .24s cubic-bezier(.22,.9,.3,1.16), box-shadow .16s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .capsule-dock:is([data-dragging], [data-floating]) .capsule-dock-surface {
+    /* Compensate for unequal scales so the raised cap still renders as a semicircle. */
+    border-radius: calc(var(--cap-radius) * var(--lift-y) / var(--lift-x)) / 50%;
+    transform: scale(var(--lift-x), var(--lift-y));
+    box-shadow: 0 9px 22px -5px rgb(var(--shade) / .27), 0 2px 5px rgb(var(--shade) / .10),
+                inset 0 1.5px 1px var(--highlight), inset 1px 0 2px var(--reflection),
+                inset -1px -1.5px 1px var(--highlight), inset 0 0 5px rgb(var(--shade) / .13);
+  }
+}
+
+.capsule-dock button,
+.capsule-dock-tab-accent {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.capsule-dock button {
+  position: relative;
+  z-index: 2;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--tab-ink);
+  padding: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: .3px;
+  transition: color .2s;
+}
+
+:root.dark .capsule-dock button {
+  text-shadow: 0 0 6px rgb(var(--tint) / .95), 0 1px 2px rgb(var(--tint) / .95);
+}
+
+.capsule-dock button svg {
+  stroke-width: 2;
+  transition: transform .26s;
+}
+
+:root.dark .capsule-dock button svg {
+  filter: drop-shadow(0 1px 2px rgb(var(--tint) / .95));
+}
+
+.capsule-dock:not([data-dragging]) button:hover svg { transform: translateY(-1px) scale(1.06); }
+.capsule-dock:not([data-dragging]) button:active svg { transform: scale(.92); }
+
+.capsule-dock-tab-accent {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--tab-accent);
+  clip-path: inset(0 100% 0 0);
+}
+
+.capsule-dock button .capsule-dock-tab-accent svg { stroke-width: 2.2; }
+.capsule-dock[data-dragging] button svg { transform: scale(var(--icon-scale, 1)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .capsule-dock, .capsule-dock * { transition: none !important; }
+}

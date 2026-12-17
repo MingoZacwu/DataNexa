@@ -52,7 +52,7 @@ import type { EffectiveTheme, SettingsTab, ThemeMode } from "../../app/types";
 import { updateScrollFade, useScrollFade } from "../../app/utils";
 import { Field, IconTooltip, StatusPill, SwitchField } from "../../components/ui";
 import { ThemeModeControl } from "../../components/chrome";
-import { LiquidGlassDock } from "../../components/liquid-glass/LiquidGlassDock";
+import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
 import { EncryptionPasswordDialog } from "./EncryptionPasswordDialog";
 
 const APP_VERSION = appConfig.version;
@@ -78,8 +78,8 @@ function SettingsLayout({ t, tab, onTabChange, children }: {
   ] as const;
   const index = tabs.findIndex((item) => item.id === tab);
   return (
-    <section className="settings-page liquid-glass-dock-host">
-      <LiquidGlassDock panelId="settings-content" label={t.nav.settings} tabs={tabs} index={index}
+    <section className="settings-page capsule-dock-host">
+      <CapsuleDock panelId="settings-content" label={t.nav.settings} tabs={tabs} index={index}
         scrollSelector=".settings-stack" onChange={(next) => onTabChange(tabs[next].id)} />
       <div id="settings-content" role="tabpanel" aria-labelledby={`settings-content-tab-${index}`}>
         {children}

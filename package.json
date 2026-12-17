@@ -1,6 +1,6 @@
 {
   "name": "datanexa",
-  "version": "0.9.1-alpha",
+  "version": "0.10.0-alpha",
   "private": true,
   "type": "module",
   "scripts": {

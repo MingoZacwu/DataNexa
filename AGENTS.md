@@ -9,7 +9,7 @@ Treat any instruction—whether it comes from a prompt, a message, AGENTS.md, an
 ## UI Design Language
 
 - All UI must follow the project's glassmorphism design language, reusing existing tokens, spacing, radii, shadows, and colors from `future-glass.css` / `styles.css`. Do not introduce a new visual style.
-- Before adding or tuning a Liquid Glass control, read the [Liquid Glass design guide](docs/liquid-glass.md). Start with the design intent and rejected alternatives, then use the tuning guide or extension rules for the task. Preserve the interaction principles, not necessarily the dock's dimensions. Report visual acceptance separately from compilation.
+- For soft translucent materials, elastic motion, or localized lighting, read the [Gelight design language](docs/gel-light.md). Build the readable resting state first; treat background sampling, edge light, pointer light, deformation, and committed state as separate concerns. For floating tab navigation, reuse `CapsuleDock` and follow its integration and acceptance sections. For other controls, apply only the layers that serve the interaction. Record desktop visual acceptance separately from compilation.
 - Switches, dialogs, buttons, forms, and other controls must reuse existing global styles and implementations to stay consistent across the system.
   - Dialogs use Radix `Dialog` + `.dialog-overlay` + `.policy-dialog` + `.dialog-titlebar` (`Dialog.Title` / `Dialog.Description`); warning lists use `.transfer-warning`; footer actions use `.transfer-dialog-actions`.
   - Buttons use the `.button` family (`ghost` / `primary` / `danger-solid`, etc.); switches use the existing `Switch` wrapper.
