@@ -44,7 +44,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import appConfig from "../../../app.config.json";
-import appIconUrl from "../../../resources/icon.png";
+import brandLogoUrl from "../../../resources/datanexa.png";
 import { formatMessage, languageOptions, normalizeLocale, type I18nMessages, type Locale } from "../../i18n";
 import type { AppSnapshot, AuditEvent, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcDriverCapabilities, JdbcDriverRuntimeInfo, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, PolicyCheckResult, ProcessUsageInfo, ServerConfig, SettingsConfig } from "../../types";
 import type { UpdateState } from "../../lib/updater";
@@ -193,8 +193,8 @@ export function SettingsView({
   onImportConnections: () => void;
   onOpenProjectHomepage: () => void;
   onOpenProjectSite: () => void;
-  /** Without a version the changelog opens at its top, which is what the
-   * update-available card wants; the About footer passes the running version. */
+  /** Without a version the changelog opens at its top; the About badge
+   * anchors to the running version only for release builds. */
   onOpenProjectChangelog: (version?: string | null) => void;
 }) {
   const [serverDraft, setServerDraft] = useState(server);
@@ -898,44 +898,41 @@ export function SettingsView({
         <StorageManagement status={jdbcStorageStatus} busy={jdbcBusy} onRefresh={onRefreshJdbcStorageStatus} onClearJdbcCache={onClearJdbcCache} onOpenDataDirectory={onOpenDataDirectory} onStopJdbcDriverRuntime={onStopJdbcDriverRuntime} debugLoggingEnabled={settingsDraft.debug_logging_enabled} t={t} />
       ) : (
         <div key={tab} ref={scrollFadeRef} className="settings-stack" onScroll={updateScrollFade}>
-          <section className="panel about-panel">
-            <div className="about-hero">
-              <img src={appIconUrl} alt="DataNexa" />
-              <div>
-                <h2>DataNexa <span className="version-badge">
-                  <span
-                    className="version-badge-taps"
-                    onClick={() => {
-                      const next = versionTaps + 1;
-                      if (next >= DEBUG_OPTIONS_UNLOCK_TAPS) {
-                        setVersionTaps(0);
-                        setDebugOptionsVisible(true);
-                      } else {
-                        setVersionTaps(next);
-                      }
-                    }}
-                  >v{APP_VERSION}</span>
-                  {!isLocalBuild && (
+          <div className="about-page">
+            <AboutUpdateSection
+              identity={(
+                <h2 className="about-title">
+                  DataNexa
+                  <span className="version-badge">
+                    <button
+                      type="button"
+                      className="version-badge-taps"
+                      onClick={() => {
+                        const next = versionTaps + 1;
+                        if (next >= DEBUG_OPTIONS_UNLOCK_TAPS) {
+                          setVersionTaps(0);
+                          setDebugOptionsVisible(true);
+                        } else {
+                          setVersionTaps(next);
+                        }
+                      }}
+                    >v{APP_VERSION}</button>
                     <IconTooltip label={t.settings.changelog}>
                       <a
                         className="version-badge-changelog"
-                        href={`https://mingozacwu.github.io/datanexa-site/changelog.html#v${APP_VERSION}`}
+                        href={`https://mingozacwu.github.io/datanexa-site/changelog.html${isLocalBuild ? "" : `#v${APP_VERSION}`}`}
                         aria-label={t.settings.changelog}
                         onClick={(event) => {
                           event.preventDefault();
-                          onOpenProjectChangelog(APP_VERSION);
+                          onOpenProjectChangelog(isLocalBuild ? undefined : APP_VERSION);
                         }}
                       >
                         <SquareArrowUpRight size={13} />
                       </a>
                     </IconTooltip>
-                  )}
-                </span>
+                  </span>
                 </h2>
-                <p>{t.settings.aboutText}</p>
-              </div>
-            </div>
-            <AboutUpdateSection
+              )}
               t={t}
               enabled={updaterEnabled}
               state={updateState}
@@ -961,8 +958,9 @@ export function SettingsView({
             >
               {debugOptionsVisible && (
                 <>
-                  <div className="about-update-switch-row">
-                    <span className="switch-label">
+                  <div className="about-pref-tile about-pref-tile-debug">
+                    <span className="about-pref-label">
+                      <Bug size={14} aria-hidden="true" />
                       {t.settings.debugLogging}
                       <IconTooltip label={t.settings.debugLoggingTooltip}>
                         <button type="button" className="switch-info" aria-label={t.settings.debugLoggingTooltip}>
@@ -1079,7 +1077,7 @@ export function SettingsView({
               </div>
               <p>(C) 2026 Zachary Wu All Rights Reserved.</p>
             </footer>
-          </section>
+          </div>
         </div>
       )}
     </SettingsLayout>
@@ -1944,7 +1942,24 @@ function formatPercent(ratio: number) {
   const percent = Math.max(0, ratio * 100);
   return percent > 0 && percent < 0.1 ? "<0.1%" : `${percent.toFixed(1)}%`;
 }
+
+function AboutGlassBackdrop() {
+  return (
+    <div className="about-glass-backdrop" aria-hidden="true">
+      <div className="about-aurora" />
+      {/* The rear rim must be painted before the front glass samples it. */}
+      <div className="about-glass-overlap">
+        <span className="about-glass-face rear" />
+        <span className="about-glass-rim rear"><span className="about-glass-reflection" /></span>
+        <span className="about-glass-face front" />
+        <span className="about-glass-rim front"><span className="about-glass-reflection" /></span>
+      </div>
+    </div>
+  );
+}
+
 export function AboutUpdateSection({
+  identity,
   t,
   enabled,
   state,
@@ -1959,6 +1974,7 @@ export function AboutUpdateSection({
   onOpenChangelog,
   children
 }: {
+  identity: ReactNode;
   t: I18nMessages;
   enabled: boolean;
   state: UpdateState;
@@ -1975,6 +1991,10 @@ export function AboutUpdateSection({
   onOpenChangelog: () => void;
   children?: ReactNode;
 }) {
+  const checking = state.kind === "checking";
+  const canShowCheckAction = enabled && (checking || state.kind === "idle" || state.kind === "up-to-date"
+    || (state.kind === "error" && state.phase === "check"));
+
   let icon: ReactNode = <RefreshCw size={19} />;
   let title = t.updates.readyTitle;
   let description = t.updates.readyDescription;
@@ -1983,8 +2003,7 @@ export function AboutUpdateSection({
     icon = <Monitor size={19} />;
     title = t.updates.localBuildTitle;
     description = t.updates.localBuildDescription;
-  } else if (state.kind === "checking") {
-    icon = <RefreshCw size={19} />;
+  } else if (checking) {
     title = t.updates.checkingTitle;
     description = t.updates.checkingDescription;
   } else if (state.kind === "up-to-date") {
@@ -2025,79 +2044,107 @@ export function AboutUpdateSection({
     ? Math.min(100, Math.round((state.downloaded / state.total) * 100))
     : null;
 
-  return (
-    <section className={clsx("about-update-section", "state-" + state.kind)}>
-      <div className={clsx("about-update-icon", (state.kind === "checking" || state.kind === "relaunching") && "is-spinning")}>
-        {icon}
-      </div>
-      <div className="about-update-content">
-        <strong>{title}</strong>
-        <p>{description}</p>
-        {state.kind === "error"
-          && (state.phase === "check" || state.phase === "download")
-          && !githubAcceleration && (
-            <p className="about-update-hint">{t.updates.accelerationHint}</p>
-          )}
-      </div>
-      <div className="about-update-actions">
-        {state.kind === "downloading" && (
-          <div
-            className={clsx("update-progress", progress === null && "indeterminate")}
-            role="progressbar"
-            aria-label={t.updates.downloadingTitle}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress ?? undefined}
-          >
-            <span style={{ width: progress === null ? "22%" : String(progress) + "%" }} />
+  const updateStrip = (
+    <section
+      className={clsx("about-update-section", "state-" + state.kind)}
+      onPointerMove={(event) => {
+        if (event.pointerType !== "mouse") return;
+        const strip = event.currentTarget;
+        const bounds = strip.getBoundingClientRect();
+        strip.style.setProperty("--about-update-glow-position", `${event.clientX - bounds.left}px ${event.clientY - bounds.top - strip.clientTop}px`);
+        strip.dataset.pointerGlow = "";
+      }}
+      onPointerLeave={(event) => { delete event.currentTarget.dataset.pointerGlow; }}
+      onPointerCancel={(event) => { delete event.currentTarget.dataset.pointerGlow; }}
+    >
+      <div className="about-update-head">
+        <div className="about-update-status">
+          <div className={clsx("about-update-icon", (checking || state.kind === "relaunching") && "is-spinning")} aria-hidden="true">
+            {icon}
           </div>
-        )}
-        {(!enabled || state.kind === "disabled") && (
-          <button type="button" className="button soft" onClick={onOpenProjectReleases}>
-            <ExternalLink size={16} />
-            {t.updates.openReleases}
-          </button>
-        )}
-        {enabled && (state.kind === "idle" || state.kind === "up-to-date" || (state.kind === "error" && state.phase === "check")) && (
-          <button type="button" className="button soft" onClick={onCheck}>
-            <RefreshCw size={16} />
-            {state.kind === "error" ? t.updates.retry : t.updates.checkNow}
-          </button>
-        )}
-        {state.kind === "available" && (
-          <>
-            <button type="button" className="button soft" onClick={() => onOpenChangelog()}>
-              <ScrollText size={16} />
-              {t.updates.viewReleaseNotes}
-            </button>
-            <button type="button" className="button primary" onClick={onUpdate}>
-              <Download size={16} />
-              {t.updates.updateNow}
-            </button>
-          </>
-        )}
-        {state.kind === "error" && state.phase === "download" && (
-          <>
+          <div className="about-update-content">
+            <strong>{title}</strong>
+            <p>{description}</p>
+            {state.kind === "error"
+              && (state.phase === "check" || state.phase === "download")
+              && !githubAcceleration && (
+                <p className="about-update-hint">{t.updates.accelerationHint}</p>
+              )}
+          </div>
+        </div>
+        <div className="about-update-actions">
+          {state.kind === "downloading" && (
+            <div
+              className={clsx("update-progress", progress === null && "indeterminate")}
+              role="progressbar"
+              aria-label={t.updates.downloadingTitle}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress ?? undefined}
+            >
+              <span style={{ width: progress === null ? "22%" : String(progress) + "%" }} />
+            </div>
+          )}
+          {(!enabled || state.kind === "disabled") && (
             <button type="button" className="button soft" onClick={onOpenProjectReleases}>
               <ExternalLink size={16} />
-              {t.updates.manualDownload}
+              {t.updates.openReleases}
             </button>
-            <button type="button" className="button primary" onClick={onUpdate}>
-              <Download size={16} />
-              {t.updates.retry}
+          )}
+          {canShowCheckAction && (
+            <button type="button" className="button soft" onClick={onCheck} disabled={checking}>
+              <RefreshCw size={16} />
+              {state.kind === "error" ? t.updates.retry : t.updates.checkNow}
             </button>
-          </>
-        )}
-        {state.kind === "error" && state.phase === "relaunch" && (
-          <button type="button" className="button soft" onClick={onOpenProjectReleases}>
-            <ExternalLink size={16} />
-            {t.updates.openReleases}
-          </button>
-        )}
+          )}
+          {state.kind === "available" && (
+            <>
+              <button type="button" className="button soft" onClick={() => onOpenChangelog()}>
+                <ScrollText size={16} />
+                {t.updates.viewReleaseNotes}
+              </button>
+              <button type="button" className="button primary" onClick={onUpdate}>
+                <Download size={16} />
+                {t.updates.updateNow}
+              </button>
+            </>
+          )}
+          {state.kind === "error" && state.phase === "download" && (
+            <>
+              <button type="button" className="button soft" onClick={onOpenProjectReleases}>
+                <ExternalLink size={16} />
+                {t.updates.manualDownload}
+              </button>
+              <button type="button" className="button primary" onClick={onUpdate}>
+                <Download size={16} />
+                {t.updates.retry}
+              </button>
+            </>
+          )}
+          {state.kind === "error" && state.phase === "relaunch" && (
+            <button type="button" className="button soft" onClick={onOpenProjectReleases}>
+              <ExternalLink size={16} />
+              {t.updates.openReleases}
+            </button>
+          )}
+        </div>
       </div>
-      <div className="about-update-preferences">
-        <div className="about-update-switch-row">
-          <span>{t.settings.autoCheckUpdates}</span>
+    </section>
+  );
+
+  return (
+    <>
+      <section className="panel about-hero-panel">
+        <AboutGlassBackdrop />
+        <div className="about-identity">
+          <img src={brandLogoUrl} alt="" />
+          {identity}
+        </div>
+        {updateStrip}
+      </section>
+      <div className="about-pref-grid">
+        <div className="panel about-pref-tile">
+          <span className="about-pref-label">{t.settings.autoCheckUpdates}</span>
           <Switch.Root
             className="switch"
             checked={enabled && autoCheckUpdates}
@@ -2108,8 +2155,8 @@ export function AboutUpdateSection({
             <Switch.Thumb className="switch-thumb" />
           </Switch.Root>
         </div>
-        <div className="about-update-switch-row">
-          <span className="switch-label">
+        <div className="panel about-pref-tile about-pref-acceleration">
+          <span className="about-pref-label">
             {t.settings.updateAcceleration}
             <IconTooltip label={t.settings.updateAccelerationTooltip}>
               <button type="button" className="switch-info" aria-label={t.settings.updateAccelerationTooltip}>
@@ -2134,6 +2181,6 @@ export function AboutUpdateSection({
         </div>
         {children}
       </div>
-    </section>
+    </>
   );
 }

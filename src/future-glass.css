@@ -3678,3 +3678,433 @@ textarea:focus {
     margin-top: 12px;
   }
 }
+
+/* About: keep the moving backdrop, glass cuts and Gelight strip in one sampling surface. */
+.about-page {
+  --about-inset: 22px;
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+  container: about / inline-size;
+}
+
+.about-hero-panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--surface-strong);
+}
+
+.about-glass-backdrop,
+.about-aurora,
+.about-glass-overlap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.about-glass-backdrop { z-index: -1; }
+
+/* Stationary monochrome dither breaks up color steps after the moving layers are painted. */
+.about-glass-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='dither' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.83' numOctaves='1' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='3 0 0 0 -1 3 0 0 0 -1 3 0 0 0 -1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23dither)'/%3E%3C/svg%3E");
+  opacity: .012;
+}
+
+/* Paint the halos together so moving them does not resample four translucent textures. */
+.about-aurora {
+  background-color: var(--surface-strong);
+  background-image:
+    radial-gradient(closest-side,
+      color-mix(in srgb, var(--blue) 11%, transparent),
+      color-mix(in srgb, var(--blue) 4%, transparent) 55%,
+      color-mix(in srgb, var(--blue) 1%, transparent) 80%, transparent),
+    radial-gradient(closest-side,
+      color-mix(in srgb, var(--violet) 10%, transparent),
+      color-mix(in srgb, var(--violet) 3.5%, transparent) 55%,
+      color-mix(in srgb, var(--violet) 1%, transparent) 80%, transparent),
+    radial-gradient(closest-side,
+      color-mix(in srgb, var(--cyan) 11%, transparent),
+      color-mix(in srgb, var(--cyan) 4%, transparent) 55%,
+      color-mix(in srgb, var(--cyan) 1%, transparent) 80%, transparent),
+    radial-gradient(closest-side, rgb(236 136 189 / .08), rgb(236 136 189 / .03) 55%, rgb(236 136 189 / .008) 80%, transparent);
+  background-repeat: no-repeat;
+  background-size: 52% 152%, 55% 152%, 56% 144%, 52% 144%;
+  background-position: -6% 72%, 87% 41%, 90% 10%, 33% 56%;
+  animation: about-halo-travel 15s ease-in-out -4s infinite alternate;
+}
+
+@keyframes about-halo-travel {
+  from { background-position: -24% 112%, 106% 76%, 63% -42%, 17% 4%; }
+  to { background-position: 16% 34%, 66% 10%, 112% 57%, 52% 103%; }
+}
+
+.about-glass-overlap {
+  left: 52%;
+  --specular: #fff;
+  --face: rgb(255 255 255 / .13);
+}
+
+:root.dark .about-glass-overlap {
+  --specular: #e4f5ff;
+  --face: rgb(178 211 247 / .07);
+}
+
+.about-glass-face,
+.about-glass-rim {
+  position: absolute;
+  left: var(--at);
+  top: -54px;
+  height: 540px;
+  transform-origin: left top;
+  transform: rotate(var(--angle));
+}
+
+.about-glass-overlap .rear {
+  --at: 46%; --angle: -22deg; --blur: 8px; --tone: var(--violet); --spill-width: 32px;
+  --edge-a: #7548d2; --edge-b: #547fff; --edge-c: #10bdd5;
+}
+
+:root.dark .about-glass-overlap .rear { --edge-a: #a378f4; }
+
+.about-glass-overlap .front {
+  --at: calc(46% - 108px); --angle: -48deg; --blur: 5px; --tone: var(--cyan); --spill-width: 38px;
+  --edge-a: #09b8cd; --edge-b: #5885f7; --edge-c: #e46cb7;
+}
+
+.about-glass-face {
+  width: 110%;
+  background: color-mix(in srgb, var(--tone) 4%, var(--face));
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
+}
+
+/* Mask only the inward light, not the face that samples the rear edge. */
+.about-glass-face::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 1px;
+  width: var(--spill-width);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--edge-b) 33%, transparent), transparent);
+}
+
+@supports ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
+  .about-glass-face::after {
+    --falloff: linear-gradient(90deg, black, rgb(0 0 0 / .5) 21%, rgb(0 0 0 / .14) 56%, transparent);
+    -webkit-mask-image: var(--falloff);
+    mask-image: var(--falloff);
+    background: linear-gradient(180deg,
+      color-mix(in srgb, var(--edge-a) 38%, transparent) 18%,
+      color-mix(in srgb, var(--edge-b) 40%, transparent) 37%,
+      color-mix(in srgb, var(--edge-c) 36%, transparent) 62%,
+      color-mix(in srgb, var(--edge-b) 31%, transparent) 82%);
+  }
+}
+
+.about-glass-rim {
+  width: 1px;
+  background: linear-gradient(180deg,
+    var(--edge-a), var(--edge-a) 19%,
+    color-mix(in srgb, var(--specular) var(--edge-white, 58%), var(--edge-a)) 23%,
+    var(--edge-b) 30%, var(--edge-b) 44%, var(--edge-c) 60%,
+    color-mix(in srgb, var(--specular) 50%, var(--edge-c)) 68%,
+    var(--edge-c) 74%, var(--edge-b));
+}
+
+.about-glass-rim.rear { --edge-white: 0%; opacity: .94; }
+
+.about-glass-reflection {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% -50%;
+  width: 14px;
+  height: 50px;
+  background:
+    radial-gradient(ellipse 1.3px 8px at center, var(--specular) 28%, transparent),
+    radial-gradient(ellipse 2.8px 24px at center, color-mix(in srgb, var(--specular) 62%, var(--edge-a)), transparent),
+    radial-gradient(ellipse 7px 20px at center, color-mix(in srgb, var(--edge-a) 22%, transparent), transparent);
+  opacity: 0;
+  animation: about-front-edge-pass 11s linear -2s infinite;
+}
+
+.about-glass-rim.rear .about-glass-reflection { animation: about-rear-edge-pass 13s linear -5s infinite; }
+
+@keyframes about-front-edge-pass {
+  0%, 9% { transform: translateY(83px); opacity: 0; }
+  19%, 58% { opacity: .85; }
+  78%, 100% { transform: translateY(388px); opacity: 0; }
+}
+
+@keyframes about-rear-edge-pass {
+  0%, 12% { transform: translateY(285px); opacity: 0; }
+  22%, 56% { opacity: .86; }
+  80%, 100% { transform: translateY(78px); opacity: 0; }
+}
+
+.about-identity {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 210px;
+  padding: 0 30px;
+}
+
+.about-identity img {
+  width: 104px;
+  height: 104px;
+  flex: none;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 16px color-mix(in srgb, var(--blue) 16%, transparent));
+}
+
+.about-hero-panel .about-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 42px;
+  font-weight: 680;
+  letter-spacing: -.043em;
+  line-height: 1.1;
+}
+
+.about-title .version-badge {
+  min-height: 26px;
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+.about-title .version-badge-taps {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.about-title .version-badge :is(button, a):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.about-update-section {
+  --tint: 255 255 255;
+  --mist: .2;
+  --material: blur(14px) contrast(.78) brightness(1.11) saturate(190%);
+  --rim: rgb(255 255 255 / .94);
+  --reflection: rgb(255 255 255 / .34);
+  --about-update-glow-color: rgb(96 153 242 / .08);
+  position: relative;
+  isolation: isolate;
+  display: block;
+  margin-top: 0;
+  padding: 20px var(--about-inset);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 16px -10px rgb(27 52 86 / .12);
+}
+
+:root.dark .about-update-section {
+  --tint: 52 52 52;
+  --mist: .3;
+  --material: blur(14px) brightness(1.18) saturate(205%);
+  --rim: rgb(238 248 255 / .32);
+  --reflection: rgb(211 234 255 / .09);
+  --about-update-glow-color: rgb(205 228 255 / .07);
+}
+
+.about-update-section::before,
+.about-update-section::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.about-update-section::before {
+  background: linear-gradient(162deg, var(--reflection), transparent 28% 78%, var(--reflection)), rgb(var(--tint) / var(--mist));
+  -webkit-backdrop-filter: var(--material);
+  backdrop-filter: var(--material);
+  box-shadow: inset 0 1.5px 1px var(--rim), inset 0 -1px 1px var(--reflection), inset 0 -5px 14px var(--reflection);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .about-update-section::before { background: rgb(var(--tint) / .94); }
+}
+
+.about-update-section::after {
+  background: radial-gradient(circle 110px at var(--about-update-glow-position, center), var(--about-update-glow-color), transparent);
+  opacity: 0;
+  transition: opacity 240ms ease-out;
+}
+
+.about-update-section[data-pointer-glow]::after {
+  opacity: 1;
+  transition-duration: 140ms;
+}
+
+.about-update-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 16px;
+}
+
+.about-update-status {
+  display: flex;
+  align-items: center;
+  flex: 1 1 350px;
+  min-width: 0;
+  gap: 14px;
+}
+
+.about-update-section .about-update-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+}
+
+.about-update-section .about-update-content {
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.about-update-section .about-update-content p {
+  max-width: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.about-update-section .about-update-actions {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding: 0;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.about-update-actions:empty { display: none; }
+.about-update-actions .button { width: 168px; max-width: 100%; }
+.about-update-actions .update-progress { width: 168px; max-width: 100%; }
+
+.about-pref-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.about-pref-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 58px;
+  min-width: 0;
+  padding: 10px var(--about-inset);
+  border-radius: 12px;
+}
+
+.about-pref-acceleration { container: about-acceleration / inline-size; }
+
+.about-pref-label {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.about-update-acceleration-control { flex: none; }
+
+.about-pref-tile .about-update-provider:hover,
+.about-pref-tile .about-update-provider:focus-visible { color: var(--blue); }
+
+@container about-acceleration (max-width: 430px) {
+  .about-update-provider { display: none; }
+}
+
+.about-pref-tile-debug {
+  grid-column: 1 / -1;
+  border: 1px dashed color-mix(in srgb, var(--amber) 38%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--amber) 4%, var(--surface));
+}
+
+.about-pref-tile-debug .about-pref-label > svg { flex: none; color: var(--amber); }
+.about-pref-tile-debug .switch-info { color: var(--amber); }
+
+.about-footer {
+  flex-wrap: wrap;
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+}
+
+.about-footer .about-footer-links {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.about-footer .github-link {
+  justify-content: center;
+  width: 168px;
+  min-height: var(--control-height);
+  padding: 0 13px;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+  color: color-mix(in srgb, var(--ink) 82%, var(--blue));
+  font-size: 12.5px;
+  font-weight: 620;
+  white-space: nowrap;
+  transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
+}
+
+.about-footer .github-link:hover {
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 34%, var(--line));
+  background: color-mix(in srgb, var(--blue) 12%, var(--surface));
+  text-decoration: none;
+}
+
+@container about (max-width: 600px) {
+  .about-identity {
+    min-height: 174px;
+    padding-inline: 20px;
+    gap: 14px;
+  }
+
+  .about-identity img { width: 76px; height: 76px; }
+  .about-hero-panel .about-title { font-size: 32px; }
+  .about-pref-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .about-aurora { animation: none; }
+  .about-glass-reflection,
+  .about-update-section::after { display: none; }
+}
