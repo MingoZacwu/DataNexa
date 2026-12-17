@@ -183,7 +183,9 @@
 }
 
 .capsule-dock button .capsule-dock-tab-accent svg { stroke-width: 2.2; }
-.capsule-dock[data-dragging] button svg { transform: scale(var(--icon-scale, 1)); }
+/* Both icon copies must rasterize in the same paint while dragging.
+   A transform transition here lets the ink copy peek out from under the clipped accent copy. */
+.capsule-dock[data-dragging] button svg { transform: scale(var(--icon-scale, 1)); transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .capsule-dock, .capsule-dock * { transition: none !important; }
