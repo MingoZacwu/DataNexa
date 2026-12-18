@@ -39,6 +39,7 @@ import {
   Square,
   SquareArrowUpRight,
   Trash2,
+  WandSparkles,
   X
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -49,11 +50,13 @@ import { formatMessage, languageOptions, normalizeLocale, type I18nMessages, typ
 import type { AppSnapshot, AuditEvent, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcDriverCapabilities, JdbcDriverRuntimeInfo, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, PolicyCheckResult, ProcessUsageInfo, ServerConfig, SettingsConfig } from "../../types";
 import type { UpdateState } from "../../lib/updater";
 import type { EffectiveTheme, SettingsTab, ThemeMode } from "../../app/types";
-import { updateScrollFade, useScrollFade } from "../../app/utils";
+import { formatBytes, updateScrollFade, useScrollFade } from "../../app/utils";
 import { Field, IconTooltip, StatusPill, SwitchField } from "../../components/ui";
 import { ThemeModeControl } from "../../components/chrome";
+import { MAVEN_REPOSITORIES } from "../connections/jdbc-templates";
 import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
 import { EncryptionPasswordDialog } from "./EncryptionPasswordDialog";
+import { JdbcInstallProgressView, JdbcRuntimeProgressView } from "./JdbcProgress";
 
 const APP_VERSION = appConfig.version;
 // Must match the backend snapshot list limit (audit.rs MAX_AUDIT_LIST_EVENTS).
@@ -138,7 +141,8 @@ export function SettingsView({
   onImportConnections,
   onOpenProjectHomepage,
   onOpenProjectSite,
-  onOpenProjectChangelog
+  onOpenProjectChangelog,
+  onReopenOnboarding
 }: {
   t: I18nMessages;
   locale: Locale;
@@ -193,6 +197,7 @@ export function SettingsView({
   onImportConnections: () => void;
   onOpenProjectHomepage: () => void;
   onOpenProjectSite: () => void;
+  onReopenOnboarding: () => void;
   /** Without a version the changelog opens at its top; the About badge
    * anchors to the running version only for release builds. */
   onOpenProjectChangelog: (version?: string | null) => void;
@@ -1074,6 +1079,10 @@ export function SettingsView({
                   <Github size={16} />
                   GitHub
                 </a>
+                <button type="button" className="button github-link" onClick={onReopenOnboarding}>
+                  <WandSparkles size={16} />
+                  {t.onboarding.reopen}
+                </button>
               </div>
               <p>(C) 2026 Zachary Wu All Rights Reserved.</p>
             </footer>
@@ -1121,7 +1130,7 @@ function DriverManagement({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [coordinate, setCoordinate] = useState("");
-  const [repositoryUrl, setRepositoryUrl] = useState("https://repo.maven.apache.org/maven2/");
+  const [repositoryUrl, setRepositoryUrl] = useState(MAVEN_REPOSITORIES[0].url);
   const [customRepository, setCustomRepository] = useState("");
   const [localDialogOpen, setLocalDialogOpen] = useState(false);
   const [localDisplayName, setLocalDisplayName] = useState("");
@@ -1413,10 +1422,7 @@ function DriverManagement({
               </Field>
               <Field label={t.settings.mavenRepository}>
                 <select value={repositoryUrl} onChange={(event) => setRepositoryUrl(event.target.value)}>
-                  <option value="https://repo.maven.apache.org/maven2/">Maven Central</option>
-                  <option value="https://maven.aliyun.com/repository/public">Aliyun</option>
-                  <option value="https://repo.huaweicloud.com/repository/maven">Huawei Cloud</option>
-                  <option value="https://mirrors.cloud.tencent.com/nexus/repository/maven-public">Tencent Cloud</option>
+                  {MAVEN_REPOSITORIES.map(({ label, url }) => <option key={url} value={url}>{label}</option>)}
                   <option value="custom">{t.settings.customRepository}</option>
                 </select>
               </Field>
@@ -1452,53 +1458,6 @@ function DriverManagement({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </div>
-  );
-}
-
-function JdbcInstallProgressView({ t, progress }: { t: I18nMessages; progress: JdbcInstallProgress }) {
-  const percent = progress.progress;
-  const label = {
-    preparing: t.settings.jdbcInstallPreparing,
-    downloading: t.settings.jdbcInstallDownloading,
-    copying: t.settings.jdbcInstallCopying,
-    verifying: t.settings.jdbcInstallVerifying,
-    inspecting: t.settings.jdbcInstallInspecting,
-    finalizing: t.settings.jdbcInstallFinalizing
-  }[progress.phase];
-  return (
-    <div className="jdbc-install-progress" aria-live="polite">
-      <div className="jdbc-install-progress-heading">
-        <span>{label}</span>
-        <span>{percent === null ? t.settings.jdbcInstallInProgress : `${percent}%`}</span>
-      </div>
-      <div className={clsx("update-progress", percent === null && "indeterminate")} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-        <span style={{ width: percent === null ? "22%" : `${percent}%` }} />
-      </div>
-    </div>
-  );
-}
-
-function JdbcRuntimeProgressView({ t, progress }: { t: I18nMessages; progress: JdbcRuntimeInstallProgress }) {
-  const percent = progress.progress;
-  const label = {
-    preparing: t.settings.jdbcRuntimePreparing,
-    downloading: t.settings.jdbcRuntimeDownloading,
-    verifying: t.settings.jdbcRuntimeVerifying,
-    extracting: t.settings.jdbcRuntimeExtracting,
-    finalizing: t.settings.jdbcRuntimeFinalizing
-  }[progress.phase];
-  const downloaded = formatBytes(progress.downloaded_bytes);
-  const total = progress.total_bytes ? formatBytes(progress.total_bytes) : null;
-  return (
-    <div className="jdbc-install-progress jdbc-runtime-progress" aria-live="polite">
-      <div className="jdbc-install-progress-heading">
-        <span>{label}</span>
-        <span>{total ? `${downloaded} / ${total}` : (percent === null ? t.settings.jdbcInstallInProgress : `${percent}%`)}</span>
-      </div>
-      <div className={clsx("update-progress", percent === null && "indeterminate")} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-        <span style={{ width: percent === null ? "22%" : `${percent}%` }} />
-      </div>
     </div>
   );
 }
@@ -1930,12 +1889,6 @@ function storageItemTone(id: string) {
   if (id === "logs") return "logs";
   if (id === "other") return "other";
   return "config";
-}
-
-function formatBytes(bytes: number) {
-  if (bytes === 0) return "0 KiB";
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }
 
 function formatPercent(ratio: number) {

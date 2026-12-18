@@ -12,6 +12,7 @@
     "allow-update-plugin-grant",
     "allow-take-pending-navigation",
     "allow-get-boot-status",
+    "allow-finish-onboarding",
     "allow-reset-corrupt-config",
     "allow-open-config-directory",
     "allow-exit-app",

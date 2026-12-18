@@ -2915,6 +2915,13 @@ pre {
   text-overflow: ellipsis;
 }
 
+.sqlite-file-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
 .readonly-row {
   display: flex;
   align-items: center;

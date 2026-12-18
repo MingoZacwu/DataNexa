@@ -9,7 +9,7 @@ import { ConfigErrorPage } from "./features/errors/ConfigErrorPage";
 import { detectLocale, messages } from "./i18n";
 import { detectThemeMode, resolveTheme, systemTheme } from "./app/theme";
 import { api, isTauri } from "./lib/tauri";
-import type { ConfigLoadFailure } from "./types";
+import type { BootStatus } from "./types";
 import "./styles.css";
 import "./future-glass.css";
 import "./features/approval/write-approval.css";
@@ -69,7 +69,7 @@ window.addEventListener("unhandledrejection", (event) => {
  * `App`: its effects would start snapshot polling and surface errors behind the
  * recovery screen. */
 function Root() {
-  const [configError, setConfigError] = useState<ConfigLoadFailure | null | undefined>(undefined);
+  const [boot, setBoot] = useState<BootStatus | null | undefined>(undefined);
 
   // `App` normally negotiates the native window material and reconciles the
   // effective dark state with it, but it is not mounted while the recovery
@@ -116,42 +116,25 @@ function Root() {
     api
       .bootStatus()
       .then((status) => {
-        if (!cancelled) setConfigError(status.config_error ?? null);
+        if (!cancelled) setBoot(status);
       })
       .catch(() => {
-        // A boot status failure is not a configuration failure; let the
-        // workspace render and surface its own error instead of blocking.
-        if (!cancelled) setConfigError(null);
+        // A transport failure should not block the workspace from surfacing
+        // its own startup error.
+        if (!cancelled) setBoot(null);
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .bootStatus()
-      .then((status) => {
-        if (!cancelled) setConfigError(status.config_error ?? null);
-      })
-      .catch(() => {
-        // A boot status failure is not a configuration failure; let the
-        // workspace render and surface its own error instead of blocking.
-        if (!cancelled) setConfigError(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (configError === undefined) {
+  if (boot === undefined) {
     return null;
   }
-  if (configError) {
-    return <ConfigErrorPage t={messages[detectLocale()]} error={configError} />;
+  if (boot?.config_error) {
+    return <ConfigErrorPage t={messages[detectLocale()]} error={boot.config_error} />;
   }
-  return <App />;
+  return <App firstRun={boot?.onboarding_pending ?? false} />;
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

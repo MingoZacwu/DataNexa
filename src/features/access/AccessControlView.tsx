@@ -8,7 +8,7 @@ import type { I18nMessages, Locale } from "../../i18n";
 import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName } from "../../write-i18n";
 import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from "../../types";
 import { DATABASE_LOGOS } from "../../app/assets";
-import { toolDisplayName, toolIcon } from "../../app/utils";
+import { enabledAccessTokens, toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
 import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
 import { AccessListEmpty } from "./AccessListEmpty";
@@ -310,8 +310,43 @@ function PluginGrantDialog({ selection: { grant, mode }, t, locale, busy, onClos
   );
 }
 
-export function PromptTokenDialog({ t, open, tokens, connections, tools, busy, onClose, onSelect }: { t: I18nMessages; open: boolean; tokens: AccessTokenInfo[]; connections: ConnectionConfig[]; tools: McpToolInfo[]; busy: boolean; onClose: () => void; onSelect: (id: string) => void }) {
-  return <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="policy-dialog prompt-token-dialog"><div className="dialog-titlebar"><div><Dialog.Title>{t.access.chooseToken}</Dialog.Title><Dialog.Description>{t.access.chooseTokenText}</Dialog.Description></div><Dialog.Close asChild><button type="button" className="icon-button" aria-label={t.common.close}><X size={18} /></button></Dialog.Close></div><div className="prompt-token-list">{tokens.filter((token) => token.enabled).map((token) => <button type="button" key={token.id} disabled={busy} onClick={() => onSelect(token.id)}><span className="token-glyph"><KeyRound size={17} /></span><span><strong>{token.name}</strong><code>{shortId(token.id)} · {t.access.allowedSummary.replace("{connections}", String(allowedConnections(token, connections))).replace("{tools}", String(allowedTools(token, tools)))} · {token.last_used_at ? new Date(token.last_used_at).toLocaleString() : t.access.neverUsed}</code></span></button>)}</div></Dialog.Content></Dialog.Portal></Dialog.Root>;
+export function PromptTokenDialog({ t, open, tokens, connections, tools, busy, error, onClose, onSelect, onCloseAutoFocus }: {
+  t: I18nMessages;
+  open: boolean;
+  tokens: AccessTokenInfo[];
+  connections: ConnectionConfig[];
+  tools: McpToolInfo[];
+  busy: boolean;
+  error?: string;
+  onClose: () => void;
+  onSelect: (id: string) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className="policy-dialog prompt-token-dialog" onCloseAutoFocus={onCloseAutoFocus}>
+          <div className="dialog-titlebar">
+            <div>
+              <Dialog.Title>{t.access.chooseToken}</Dialog.Title>
+              <Dialog.Description>{t.access.chooseTokenText}</Dialog.Description>
+            </div>
+            <Dialog.Close asChild><button type="button" className="icon-button" disabled={busy} aria-label={t.common.close}><X size={18} /></button></Dialog.Close>
+          </div>
+          <div className="prompt-token-list">
+            {enabledAccessTokens(tokens).map((token) => (
+              <button type="button" key={token.id} disabled={busy} onClick={() => onSelect(token.id)}>
+                <span className="token-glyph"><KeyRound size={17} /></span>
+                <span><strong>{token.name}</strong><code>{shortId(token.id)} · {t.access.allowedSummary.replace("{connections}", String(allowedConnections(token, connections))).replace("{tools}", String(allowedTools(token, tools)))} · {token.last_used_at ? new Date(token.last_used_at).toLocaleString() : t.access.neverUsed}</code></span>
+              </button>
+            ))}
+          </div>
+          {error && <p className="field-note" role="alert">{error}</p>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function PermissionRow({ icon, iconClassName, title, detail, checked, disabled, globallyDisabled, label, onChange }: { icon: React.ReactNode; iconClassName: string; title: string; detail: string; checked: boolean; disabled: boolean; globallyDisabled: boolean; label: string; onChange: (checked: boolean) => void }) {
@@ -354,10 +389,52 @@ function AccessHeading({ label, count }: { label: string; count: string }) {
   return <h2 className="access-section-heading">{label}<small>{count}</small></h2>;
 }
 
-function TokenDialog({ t, mode, name, busy, onNameChange, onClose, onSubmit, onConfirm }: { t: I18nMessages; mode: TokenDialogMode; name: string; busy: boolean; onNameChange: (value: string) => void; onClose: () => void; onSubmit: (event: FormEvent) => void; onConfirm: () => void }) {
+export function TokenDialog({ t, mode, name, busy, submitLabel, error, onNameChange, onClose, onSubmit, onConfirm, onCloseAutoFocus }: {
+  t: I18nMessages;
+  mode: TokenDialogMode;
+  name: string;
+  busy: boolean;
+  submitLabel?: string;
+  error?: string;
+  onNameChange: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (event: FormEvent) => void;
+  onConfirm?: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   if (!mode) return null;
   const nameMode = mode === "create" || mode === "rename";
-  return <Dialog.Root open onOpenChange={(open) => !open && onClose()}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className={clsx("policy-dialog access-dialog", !nameMode && "compact")}><div className="dialog-titlebar"><div><Dialog.Title>{t.access.dialogTitles[mode]}</Dialog.Title><Dialog.Description>{t.access.dialogDescriptions[mode]}</Dialog.Description></div><Dialog.Close asChild><button type="button" className="icon-button" aria-label={t.common.close}><X size={18} /></button></Dialog.Close></div>{nameMode ? <form onSubmit={onSubmit}><label className="field"><span>{t.access.tokenName}</span><input autoFocus maxLength={80} value={name} onChange={(event) => onNameChange(event.target.value)} required /></label><footer><button type="button" className="button ghost" onClick={onClose}>{t.common.cancel}</button><button type="submit" className="button primary" disabled={busy || !name.trim()}>{mode === "create" ? t.access.create : t.access.save}</button></footer></form> : <footer><button type="button" className="button ghost" onClick={onClose}>{t.common.cancel}</button><button type="button" className={clsx("button", mode === "delete" ? "danger-solid" : "primary")} disabled={busy} onClick={onConfirm}>{mode === "delete" ? t.access.confirmDelete : t.access.confirmRotate}</button></footer>}</Dialog.Content></Dialog.Portal></Dialog.Root>;
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className={clsx("policy-dialog access-dialog", !nameMode && "compact")} onCloseAutoFocus={onCloseAutoFocus}>
+          <div className="dialog-titlebar">
+            <div>
+              <Dialog.Title>{t.access.dialogTitles[mode]}</Dialog.Title>
+              <Dialog.Description>{t.access.dialogDescriptions[mode]}</Dialog.Description>
+            </div>
+            <Dialog.Close asChild><button type="button" className="icon-button" disabled={busy} aria-label={t.common.close}><X size={18} /></button></Dialog.Close>
+          </div>
+          {nameMode ? (
+            <form onSubmit={onSubmit}>
+              <label className="field"><span>{t.access.tokenName}</span><input autoFocus maxLength={80} value={name} onChange={(event) => onNameChange(event.target.value)} disabled={busy} required /></label>
+              {error && <p className="field-note" role="alert">{error}</p>}
+              <footer>
+                <button type="button" className="button ghost" disabled={busy} onClick={onClose}>{t.common.cancel}</button>
+                <button type="submit" className="button primary" disabled={busy || !name.trim()}>{submitLabel ?? (mode === "create" ? t.access.create : t.access.save)}</button>
+              </footer>
+            </form>
+          ) : (
+            <footer>
+              <button type="button" className="button ghost" disabled={busy} onClick={onClose}>{t.common.cancel}</button>
+              <button type="button" className={clsx("button", mode === "delete" ? "danger-solid" : "primary")} disabled={busy} onClick={onConfirm}>{mode === "delete" ? t.access.confirmDelete : t.access.confirmRotate}</button>
+            </footer>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function shortId(id: string) { return id.replace(/-/g, "").slice(0, 8).toUpperCase(); }

@@ -69,6 +69,7 @@ pub struct AppSnapshot {
 #[derive(Debug, Clone, Serialize)]
 pub struct BootStatus {
     pub config_error: Option<ConfigLoadFailure>,
+    pub onboarding_pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,7 +162,25 @@ pub async fn get_app_snapshot(state: State<'_, Arc<AppState>>) -> Result<AppSnap
 pub async fn get_boot_status(state: State<'_, Arc<AppState>>) -> Result<BootStatus, String> {
     Ok(BootStatus {
         config_error: state.config_error(),
+        onboarding_pending: state.config.read().await.onboarding_pending,
     })
+}
+
+#[tauri::command]
+pub async fn finish_onboarding(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    // This flag does not affect access or policy. Serialize with other config
+    // writes without invalidating unrelated pending write approvals.
+    let _transaction = state.config_transaction.write().await;
+    let mut candidate = state.config.read().await.clone();
+    if !candidate.onboarding_pending {
+        return Ok(());
+    }
+    candidate.onboarding_pending = false;
+    persist_config_candidate(&state.store, &state.config, candidate)
+        .await
+        .map_err(to_client_error)?;
+    debug_log::info("config", format_args!("first-run onboarding dismissed"));
+    Ok(())
 }
 
 /// Back the unreadable configuration up and replace it with defaults. Guarded

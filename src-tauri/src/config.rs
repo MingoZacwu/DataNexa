@@ -18,6 +18,9 @@ pub struct ConfigLoadFailure {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub version: u16,
+    // An absent field means an existing installation, not a fresh launch.
+    #[serde(default)]
+    pub onboarding_pending: bool,
     #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
@@ -182,7 +185,10 @@ impl ConfigStore {
 
     pub fn load(&self) -> anyhow::Result<AppConfig> {
         if !self.path.exists() {
-            let config = AppConfig::default();
+            let config = AppConfig {
+                onboarding_pending: true,
+                ..AppConfig::default()
+            };
             crate::debug_log::info(
                 "config",
                 format_args!("no configuration found, writing defaults"),
@@ -264,6 +270,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             version: 1,
+            onboarding_pending: false,
             server: ServerConfig::default(),
             settings: SettingsConfig::default(),
             tools: default_tool_configs(),

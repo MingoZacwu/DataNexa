@@ -1,5 +1,12 @@
 import type { JdbcDriverBundle } from "../../types";
 
+export const MAVEN_REPOSITORIES = [
+  { label: "Maven Central", url: "https://repo.maven.apache.org/maven2/" },
+  { label: "Aliyun", url: "https://maven.aliyun.com/repository/public" },
+  { label: "Huawei Cloud", url: "https://repo.huaweicloud.com/repository/maven" },
+  { label: "Tencent Cloud", url: "https://mirrors.cloud.tencent.com/nexus/repository/maven-public" }
+];
+
 export interface JdbcUrlTemplate {
   id: string;
   label: string;

@@ -84,6 +84,7 @@ export interface ToolConfig {
 
 export interface AppConfig {
   version: number;
+  onboarding_pending: boolean;
   server: ServerConfig;
   settings: SettingsConfig;
   tools: ToolConfig[];
@@ -250,6 +251,7 @@ export interface ConfigLoadFailure {
 
 export interface BootStatus {
   config_error?: ConfigLoadFailure | null;
+  onboarding_pending: boolean;
 }
 
 export interface ResetOutcome {

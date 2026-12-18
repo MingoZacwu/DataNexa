@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import clsx from "clsx";
 import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, ShieldMinus, Trash2, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, PointerEvent } from "react";
 import brandLogoUrl from "../resources/datanexa.png";
 import { detectLocale, formatList, formatMessage, messages, normalizeLocale, persistLocale } from "./i18n";
 import type { Locale } from "./i18n";
@@ -16,7 +16,7 @@ import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName, writeTools
 import { detectThemeMode, persistThemeMode, resolveTheme, systemTheme } from "./app/theme";
 import { hasSeenBackgroundRunTip, markBackgroundRunTip } from "./app/tips";
 import type { AuditFilters, EffectiveTheme, SettingsTab, ThemeMode, ToastMessage, ToastTone, View } from "./app/types";
-import { buildAgentPrompt, compactConnectionError, formatConnectionTest, formatDiagnostics, toolDisplayName, updateScrollFade, useScrollFade, viewTitle } from "./app/utils";
+import { buildAgentPrompt, compactConnectionError, enabledAccessTokens, formatConnectionTest, formatDiagnostics, newConnectionDraft, toolDisplayName, updateScrollFade, useScrollFade, viewTitle } from "./app/utils";
 import { AuditMigrationDialog, AuditMigrationReminder, LanguageSwitcher, NavButton, SidebarFooter, SidebarUpdateReminder, WindowControls, WindowDragRegion } from "./components/chrome";
 import { IconTooltip, ToastViewport } from "./components/ui";
 import { OverviewView } from "./features/overview/OverviewView";
@@ -27,6 +27,9 @@ import { AuditDetailDialog, AuditView } from "./features/audit/AuditView";
 import { SettingsView } from "./features/settings/SettingsView";
 import { EncryptionPasswordDialog } from "./features/settings/EncryptionPasswordDialog";
 import { HelpView } from "./features/help/HelpView";
+import { OnboardingWizard } from "./features/onboarding/OnboardingWizard";
+
+type OnboardingState = "first-run" | "manual" | "leaving" | null;
 
 type McpActivityTone = "success" | "error";
 type McpToolCallCompletedPayload = { failed: boolean };
@@ -46,29 +49,21 @@ type BusyScope = "refresh" | "server" | "connections" | "access" | "tools" | "se
 const MCP_ACTIVITY_DURATION_MS = 1750;
 const MCP_ACTIVITY_REDUCED_DURATION_MS = 200;
 
-const defaultConnection = (name: string): ConnectionConfig => ({
-  id: `connection_${crypto.randomUUID().slice(0, 8)}`,
-  name,
-  type: "mysql",
-  enabled: true,
-  write_enabled: false,
-  write_tables: [],
-  database: "",
-  host: "localhost",
-  port: 3306,
-  username: "",
-  credential_ref: null,
-  ssl_mode: "prefer",
-  jdbc_bundle_id: null,
-  jdbc_url: null,
-  jdbc_driver_class: null,
-  max_rows: 500,
-  query_timeout_ms: 8000,
-  max_connections: 1,
-  max_result_bytes: 1048576
-});
+function updateSidebarGlint(event: PointerEvent<HTMLElement>) {
+  if (event.pointerType !== "mouse" || document.documentElement.dataset.systemMaterial !== "fallback") return;
+  const { currentTarget: sidebar, clientX, clientY } = event;
+  const bounds = sidebar.getBoundingClientRect();
+  sidebar.style.setProperty("--sidebar-glint-position", `${clientX - bounds.left}px ${clientY - bounds.top}px`);
+  sidebar.dataset.pointerGlow = "";
+}
 
-function App() {
+function hideSidebarGlint(event: PointerEvent<HTMLElement>) {
+  delete event.currentTarget.dataset.pointerGlow;
+}
+
+function App({ firstRun }: { firstRun: boolean }) {
+  const [onboarding, setOnboarding] = useState<OnboardingState>(firstRun ? "first-run" : null);
+  const workspaceTitleRef = useRef<HTMLHeadingElement>(null);
   const isMacos = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [activeView, setActiveView] = useState<View>("overview");
@@ -158,7 +153,7 @@ function App() {
     // the server is running on the Overview and launch-at-login is not set yet.
     // The window check matters on login launches, where the webview keeps
     // running while hidden in the tray.
-    if (activeView !== "overview" || !windowVisible) return;
+    if (onboarding || activeView !== "overview" || !windowVisible) return;
     if (!serverRunning) return;
     if (autoStartStatus === "enabled" || autoStartStatus === "requires_approval") return;
     if (backgroundTipShownRef.current || hasSeenBackgroundRunTip()) return;
@@ -169,7 +164,7 @@ function App() {
       setBackgroundTipVisible(true);
     }, BACKGROUND_TIP_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [serverRunning, autoStartStatus, activeView, windowVisible]);
+  }, [onboarding, serverRunning, autoStartStatus, activeView, windowVisible]);
 
   const updater = useAppUpdater(
     snapshot?.updater_enabled ?? null,
@@ -567,7 +562,7 @@ function App() {
   function openNewConnection() {
     setPassword("");
     setClearPassword(false);
-    setEditing(defaultConnection(t.connections.newConnectionName));
+    setEditing(newConnectionDraft(t.connections.newConnectionName));
   }
 
   function openExistingConnection(connection: ConnectionConfig) {
@@ -1218,9 +1213,21 @@ function App() {
     }
   }
 
+  async function finishOnboarding(completed: boolean) {
+    if (onboarding === "first-run") await api.finishOnboarding();
+    setOnboarding("leaving");
+    if (completed) pushToast(t.onboarding.finished);
+  }
+
+  async function selectOnboardingJavaHome(path: string) {
+    const current = await api.snapshot();
+    applySnapshot(await api.saveSettingsConfig({ ...current.config.settings, jdbc_java_home: path }));
+    await refreshJdbcStatus();
+  }
+
   function copyAgentPrompt() {
     if (requireToken) {
-      const activeTokens = snapshot?.access_tokens.filter((token) => token.enabled) ?? [];
+      const activeTokens = enabledAccessTokens(snapshot?.access_tokens);
       if (activeTokens.length === 0) { setActiveView("access"); return; }
       if (activeTokens.length === 1) { void copyPromptForToken(activeTokens[0].id); return; }
       setPromptTokenDialogOpen(true); return;
@@ -1256,8 +1263,15 @@ function App() {
         <WindowDragRegion />
         {!isMacos && <WindowControls t={t} />}
 
-        <div className="app-body">
-          <aside className="sidebar">
+        {(!onboarding || onboarding === "leaving") && <>
+        <div className={clsx("app-body", onboarding === "leaving" && "onboarding-reveal")}>
+          <aside
+            className="sidebar"
+            onPointerEnter={updateSidebarGlint}
+            onPointerMove={updateSidebarGlint}
+            onPointerLeave={hideSidebarGlint}
+            onPointerCancel={hideSidebarGlint}
+          >
             <div className="brand">
               <div className="brand-mark"><img src={brandLogoUrl} alt="DataNexa" /></div>
               <div>
@@ -1325,7 +1339,7 @@ function App() {
           <main className="workspace">
             <header className="topbar">
               <div className="page-title-block">
-                <h1>{viewTitle(t, activeView)}</h1>
+                <h1 ref={workspaceTitleRef} tabIndex={-1}>{viewTitle(t, activeView)}</h1>
                 {activeView === "write-center" && <span className="page-title-badge">{writeMessages[locale].titleBadge}</span>}
               </div>
               <div className="top-actions">
@@ -1516,14 +1530,16 @@ function App() {
                     onOpenProjectHomepage={() => void api.openProjectHomepage().catch(showError)}
                     onOpenProjectSite={() => void api.openProjectSite().catch(showError)}
                     onOpenProjectChangelog={(version) => void api.openProjectChangelog(version).catch(showError)}
+                    onReopenOnboarding={() => {
+                      setActiveView("overview");
+                      setOnboarding("manual");
+                    }}
                   />
                 )}
               </div>
             )}
           </main>
         </div>
-
-        <ToastViewport t={t} toasts={toasts} onDismiss={dismissToast} />
 
         <ConnectionDialog
           t={t}
@@ -1611,6 +1627,33 @@ function App() {
             onConfirmClear={() => void clearLegacyAuditLog()}
           />
         )}
+        </>}
+        {onboarding && (
+          <OnboardingWizard
+            t={t}
+            locale={locale}
+            languageBusy={isBusy("settings")}
+            onLocaleChange={(next) => void changeLocale(next)}
+            snapshot={snapshot}
+            jdbcStatus={jdbcStatus}
+            jdbcBusy={isBusy("jdbc")}
+            driverProgress={jdbcInstallProgress}
+            runtimeProgress={jdbcRuntimeProgress}
+            leaving={onboarding === "leaving"}
+            onSnapshot={applySnapshot}
+            onRefreshJdbc={refreshJdbcStatus}
+            onInstallRuntime={installJdbcRuntime}
+            onSelectJavaHome={selectOnboardingJavaHome}
+            onInstallDriver={installJdbcDriver}
+            onImportDriver={importJdbcDriver}
+            onFinish={finishOnboarding}
+            onExited={() => {
+              setOnboarding(null);
+              workspaceTitleRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+        <ToastViewport t={t} toasts={toasts} onDismiss={dismissToast} />
       </div>
     </Tooltip.Provider>
   );

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
-import { Cable, Database, MoreVertical, PenLine, Power, RotateCcw, SearchCheck, Trash2, X } from "lucide-react";
+import { Cable, Database, FolderOpen, MoreVertical, PenLine, Power, RotateCcw, SearchCheck, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { formatMessage, type I18nMessages, type Locale } from "../../i18n";
@@ -9,6 +9,7 @@ import type { ConnectionConfig, DatabaseType, JdbcDriverBundle } from "../../typ
 import { DATABASE_LOGOS } from "../../app/assets";
 import { defaultPort, updateScrollFade, useScrollFade } from "../../app/utils";
 import { Field, FormSection, IconTooltip, StatusPill } from "../../components/ui";
+import { api } from "../../lib/tauri";
 import { suggestJdbcUrl } from "./jdbc-templates";
 
 const DATABASE_TYPE_OPTIONS: DatabaseType[] = ["sqlite", "mysql", "postgres", "jdbc"];
@@ -218,9 +219,7 @@ export function ConnectionDialog({
             <FormSection title={t.connectionDialog.connectionInfo}>
               {editing.type === "sqlite" ? (
                 <>
-                  <Field label={t.connectionDialog.databaseFile} span>
-                    <input value={editing.database} onChange={(event) => onEditingChange({ ...editing, database: event.target.value })} placeholder="E:/data/app.db" required />
-                  </Field>
+                  <SqliteFileField t={t} path={editing.database} disabled={busy} onChange={(database) => onEditingChange({ ...editing, database })} />
                   {editing.credential_ref && (
                     <div className="field span-all">
                       <span>{t.connectionDialog.password}</span>
@@ -410,6 +409,42 @@ function PasswordField({
           </IconTooltip>
         )}
       </div>
+    </div>
+  );
+}
+
+function SqliteFileField({ t, path, disabled, onChange }: {
+  t: I18nMessages;
+  path: string;
+  disabled: boolean;
+  onChange: (path: string) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  const [pickFailed, setPickFailed] = useState(false);
+
+  async function browse() {
+    setPicking(true);
+    setPickFailed(false);
+    try {
+      const selected = await api.pickSqliteFile(t.fileDialog.pickSqliteFile);
+      if (selected) onChange(selected);
+    } catch {
+      setPickFailed(true);
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  return (
+    <div className="sqlite-file-field span-all">
+      <Field label={t.connectionDialog.databaseFile}>
+        <input value={path} onChange={(event) => { setPickFailed(false); onChange(event.target.value); }}
+          placeholder="E:/data/app.db" disabled={disabled || picking} required />
+      </Field>
+      <button type="button" className="button soft" onClick={() => void browse()} disabled={disabled || picking} aria-label={t.fileDialog.pickSqliteFile}>
+        <FolderOpen size={16} />{t.fileDialog.browse}
+      </button>
+      {pickFailed && <p className="field-note span-all" role="alert">{t.fileDialog.sqliteFilePickerFailed}</p>}
     </div>
   );
 }

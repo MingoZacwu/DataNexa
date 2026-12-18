@@ -131,6 +131,7 @@ textarea:focus-visible,
 }
 
 .app-shell {
+  --app-sidebar-width: clamp(210px, 17vw, 242px);
   isolation: isolate;
   background: transparent;
 }
@@ -155,8 +156,13 @@ textarea:focus-visible,
     linear-gradient(90deg, rgba(130, 164, 211, 0.055) 1px, transparent 1px);
 }
 
+/* Keep the grid out of the sidebar's backdrop, without shifting its pattern. */
+:root[data-system-material="fallback"] .app-shell:has(> .app-body) > .ambient-grid {
+  clip-path: inset(0 0 0 var(--app-sidebar-width));
+}
+
 .app-body {
-  grid-template-columns: clamp(210px, 17vw, 242px) minmax(0, 1fr);
+  grid-template-columns: var(--app-sidebar-width) minmax(0, 1fr);
 }
 
 .sidebar {
@@ -164,13 +170,66 @@ textarea:focus-visible,
   gap: 18px;
   padding: 52px 16px 16px;
   border-right: 1px solid var(--line);
-  background: rgba(246, 249, 253, 0.58);
-  backdrop-filter: blur(28px) saturate(150%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
 }
 
-:root.dark .sidebar {
-  background: rgba(10, 14, 21, 0.67);
+@property --sidebar-glint-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+:root[data-system-material="fallback"] .sidebar {
+  --sidebar-base: #f5f7fa;
+  --sidebar-tint: 255 255 255;
+  --sidebar-mist: .42;
+  --sidebar-filter: blur(28px) contrast(.72) brightness(1.14) saturate(145%);
+  --sidebar-reflection: rgb(255 255 255 / .46);
+  --sidebar-halo: rgb(142 179 236 / .16);
+  --sidebar-halo-soft: rgb(160 202 229 / .12);
+  --sidebar-glint-color: 95 143 220;
+  --sidebar-glint-peak: .10;
+  --sidebar-glint-opacity: 0;
+  /* Background layers stay in place while the sidebar content scrolls. */
+  background:
+    radial-gradient(44% 96px at var(--sidebar-glint-position, center), rgb(var(--sidebar-glint-color) / var(--sidebar-glint-opacity)), transparent),
+    radial-gradient(118% 34% at 3% 7%, var(--sidebar-halo), transparent),
+    radial-gradient(108% 30% at 100% 91%, var(--sidebar-halo-soft), transparent),
+    linear-gradient(153deg, var(--sidebar-reflection), transparent 38%),
+    var(--sidebar-base);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset -1px 0 0 var(--glass-edge);
+}
+
+:root.dark[data-system-material="fallback"] .sidebar {
+  --sidebar-base: #1b1d20;
+  --sidebar-tint: 52 52 52;
+  --sidebar-filter: blur(28px) brightness(1.18) saturate(145%);
+  --sidebar-reflection: rgb(211 234 255 / .07);
+  --sidebar-halo: rgb(143 186 242 / .10);
+  --sidebar-halo-soft: rgb(196 222 255 / .07);
+  --sidebar-glint-color: 205 228 255;
+  --sidebar-glint-peak: .09;
+}
+
+:root[data-system-material="fallback"] .sidebar[data-pointer-glow] {
+  --sidebar-glint-opacity: var(--sidebar-glint-peak);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-system-material="fallback"] .sidebar {
+    transition: --sidebar-glint-opacity .28s ease-out;
+  }
+
+  :root[data-system-material="fallback"] .sidebar[data-pointer-glow] {
+    transition-duration: .12s;
+  }
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-system-material="fallback"] .sidebar {
+    background-color: rgb(var(--sidebar-tint) / var(--sidebar-mist));
+    -webkit-backdrop-filter: var(--sidebar-filter);
+    backdrop-filter: var(--sidebar-filter);
+  }
 }
 
 /* The native window paints Mica/Vibrancy underneath; only the sidebar reveals it. */
@@ -2907,14 +2966,14 @@ textarea:focus {
 @keyframes toast-out { from { opacity: 1; transform: translateX(0) scale(1); } to { opacity: 0; transform: translateX(12px) scale(0.98); } }
 
 @media (max-width: 1240px) {
-  .app-body { grid-template-columns: 220px minmax(0, 1fr); }
+  .app-shell { --app-sidebar-width: 220px; }
   .workspace { padding: 56px 20px 22px; }
   .status-command { grid-template-columns: minmax(160px, 0.8fr) minmax(300px, 1.35fr) auto; gap: 12px; }
   .connections-workbench { grid-template-columns: minmax(470px, 1.25fr) minmax(285px, 0.75fr); }
 }
 
 @media (max-width: 1080px) {
-  .app-body { grid-template-columns: 200px minmax(0, 1fr); }
+  .app-shell { --app-sidebar-width: 200px; }
   .sidebar { padding: 52px 12px 16px; }
   .status-command { grid-template-columns: 1fr auto; }
   .command-metrics { grid-column: 1 / -1; grid-row: 2; }
@@ -3090,7 +3149,7 @@ textarea:focus {
 
 @media (max-width: 920px) {
   body { min-width: 640px; }
-  .app-body { grid-template-columns: 70px minmax(0, 1fr); }
+  .app-shell { --app-sidebar-width: 70px; }
   .sidebar { padding: 52px 9px 14px; }
   .brand { justify-content: center; padding: 0; }
   .brand-mark { width: 42px; height: 42px; }
@@ -4069,7 +4128,7 @@ textarea:focus {
 
 .about-footer .github-link {
   justify-content: center;
-  width: 168px;
+  width: 128px;
   min-height: var(--control-height);
   padding: 0 13px;
   gap: 8px;

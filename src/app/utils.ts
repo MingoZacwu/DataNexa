@@ -2,7 +2,7 @@ import { Columns3, Database, ListChecks, ListTree, Rows3, Send, ShieldCheck, Tar
 import { useCallback, useLayoutEffect, useRef, type UIEvent as ReactUIEvent } from "react";
 import { formatMessage, type I18nMessages, type Locale } from "../i18n";
 import { auditWriteStatusPillLabel } from "../features/audit/audit-write-text";
-import type { AuditEvent, ConnectionDiagnostics, DatabaseType, McpToolInfo } from "../types";
+import type { AccessTokenInfo, AuditEvent, ConnectionConfig, ConnectionDiagnostics, DatabaseType, McpToolInfo } from "../types";
 import type { View } from "./types";
 
 export function applyScrollFade(element: HTMLElement) {
@@ -95,6 +95,36 @@ export function dbTypeLabel(type: DatabaseType) {
   return "SQLite";
 }
 
+export function formatBytes(bytes: number) {
+  if (bytes === 0) return "0 KiB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+export function newConnectionDraft(name: string): ConnectionConfig {
+  return {
+    id: `connection_${crypto.randomUUID().slice(0, 8)}`,
+    name,
+    type: "mysql",
+    enabled: true,
+    write_enabled: false,
+    write_tables: [],
+    database: "",
+    host: "localhost",
+    port: 3306,
+    username: "",
+    credential_ref: null,
+    ssl_mode: "prefer",
+    jdbc_bundle_id: null,
+    jdbc_url: null,
+    jdbc_driver_class: null,
+    max_rows: 500,
+    query_timeout_ms: 8000,
+    max_connections: 1,
+    max_result_bytes: 1048576
+  };
+}
+
 export function defaultPort(type: DatabaseType) {
   if (type === "postgres") return 5432;
   if (type === "mysql") return 3306;
@@ -162,6 +192,10 @@ export function credentialStateLabel(t: I18nMessages, state: string) {
   if (state === "missing_in_vault") return t.diagnostics.missingInVault;
   if (state === "vault_error") return t.diagnostics.vaultError;
   return state;
+}
+
+export function enabledAccessTokens(tokens: readonly AccessTokenInfo[] = []) {
+  return tokens.filter((token) => token.enabled);
 }
 
 export function buildAgentPrompt(t: I18nMessages, endpoint: string, requireToken: boolean, token?: string | null) {

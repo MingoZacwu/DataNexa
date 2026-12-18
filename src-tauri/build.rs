@@ -17,6 +17,7 @@ fn main() {
             "open_security_alert_target",
             "take_pending_navigation",
             "get_boot_status",
+            "finish_onboarding",
             "reset_corrupt_config",
             "open_config_directory",
             "exit_app",

@@ -40,6 +40,10 @@ import { mockWriteSchemas, mockWriteTables } from "./write-mock";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const previewText = messages["zh-CN"].api;
+const previewOnboardingKey = "datanexa.preview.onboarding-finished";
+const previewOnboarding = !isTauri && typeof window !== "undefined"
+  && new URLSearchParams(window.location.search).get("onboarding") === "1"
+  && window.sessionStorage.getItem(previewOnboardingKey) !== "1";
 
 const mockTools: McpToolInfo[] = [
   {
@@ -105,6 +109,7 @@ const mockSnapshot: AppSnapshot = {
   pending_write_approvals: 0,
   config: {
     version: 1,
+    onboarding_pending: previewOnboarding,
     server: {
       host: "127.0.0.1",
       port: 17321,
@@ -121,7 +126,7 @@ const mockSnapshot: AppSnapshot = {
       auto_run_mcp: false,
       auto_lightweight_mode: false,
       mcp_activity_effects: true,
-      language: "zh-CN",
+      language: "",
       jdbc_java_home: null,
       auto_circuit_breaker: false,
       auto_circuit_breaker_window_minutes: 10,
@@ -353,9 +358,10 @@ const mockBootStatus: BootStatus = previewBootError
       config_error: {
         message: "TOML parse error at line 4, column 1: expected `=`, found `is`",
         path: "Preview/config.toml"
-      }
+      },
+      onboarding_pending: false
     }
-  : { config_error: null };
+  : { config_error: null, onboarding_pending: previewOnboarding };
 
 function normalizeSnapshot(snapshot: AppSnapshot): AppSnapshot {
   return {
@@ -624,6 +630,12 @@ function mockWriteConnection(connectionId: string) {
 
 export const api = {
   bootStatus: () => command<BootStatus>("get_boot_status", undefined, mockBootStatus),
+  finishOnboarding: async () => {
+    if (isTauri) return invoke<void>("finish_onboarding");
+    window.sessionStorage.setItem(previewOnboardingKey, "1");
+    mockBootStatus.onboarding_pending = false;
+    mockSnapshot.config = { ...mockSnapshot.config, onboarding_pending: false };
+  },
   resetCorruptConfig: () =>
     command<ResetOutcome>("reset_corrupt_config", undefined, { backup_path: "Preview/config.toml.corrupt-preview.toml" }),
   openConfigDirectory: () => command<void>("open_config_directory", undefined, undefined),
@@ -727,6 +739,21 @@ export const api = {
     isTauri
       ? invoke<MainNavigationPayload | null>("take_pending_navigation")
       : Promise.resolve<MainNavigationPayload | null>(null),
+  pickSqliteFile: async (title: string): Promise<string | null> => {
+    const extensions = ["db", "sqlite", "sqlite3", "db3"];
+    if (isTauri) {
+      return open({ title, multiple: false, directory: false, filters: [{ name: "SQLite", extensions }] });
+    }
+    // Browsers do not expose local paths; the preview only needs the file name.
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = extensions.map((extension) => `.${extension}`).join(",");
+      input.addEventListener("change", () => resolve(input.files?.[0]?.name ?? null), { once: true });
+      input.addEventListener("cancel", () => resolve(null), { once: true });
+      input.click();
+    });
+  },
   /** Picks the destination only, so the caller can defer any busy state until
    * after the native dialog closes. */
   pickConnectionExportPath: async (locale: Locale, encrypted: boolean) => {
