@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, ShieldMinus, Trash2, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent } from "react";
-import brandLogoUrl from "../resources/datanexa.png";
+import brandLogoUrl from "../resources/logo.png";
 import { detectLocale, formatList, formatMessage, messages, normalizeLocale, persistLocale } from "./i18n";
 import type { Locale } from "./i18n";
 import { api, WRONG_PASSWORD_ERROR } from "./lib/tauri";

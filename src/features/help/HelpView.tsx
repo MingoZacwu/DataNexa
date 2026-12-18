@@ -1,5 +1,5 @@
 import { ArrowUpRight, BookOpen, Github } from "lucide-react";
-import brandLogoUrl from "../../../resources/datanexa.png";
+import brandLogoUrl from "../../../resources/logo.png";
 import type { I18nMessages } from "../../i18n";
 
 const HELP_DOCS_URL = "https://mingozacwu.github.io/datanexa-site/help.html";

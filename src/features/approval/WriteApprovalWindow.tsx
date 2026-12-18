@@ -5,7 +5,7 @@ import type { MouseEvent } from "react";
 import deleteArt from "../../../resources/approval/approval-delete.png";
 import updateArt from "../../../resources/approval/approval-update.png";
 import writeArt from "../../../resources/approval/approval-write.png";
-import brandLogoUrl from "../../../resources/datanexa.png";
+import brandLogoUrl from "../../../resources/logo.png";
 import { detectLocale, formatMessage, normalizeLocale } from "../../i18n";
 import { detectThemeMode, resolveTheme, systemTheme } from "../../app/theme";
 import { api } from "../../lib/tauri";

@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot, Check, Database, List, Puzzle, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import pluginArt from "../../../resources/approval/approval-plugin.png";
-import brandLogo from "../../../resources/datanexa.png";
+import brandLogo from "../../../resources/logo.png";
 import { detectLocale, formatMessage } from "../../i18n";
 import { writeMessages } from "../../write-i18n";
 

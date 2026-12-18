@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../resources/readme/datanexa.png" width="144" alt="DataNexa Logo">
+  <img src="../resources/logo.png" width="144" alt="DataNexa Logo">
 </p>
 
 <h1 align="center">DataNexa</h1>

@@ -45,7 +45,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import appConfig from "../../../app.config.json";
-import brandLogoUrl from "../../../resources/datanexa.png";
+import brandLogoUrl from "../../../resources/logo.png";
 import { formatMessage, languageOptions, normalizeLocale, type I18nMessages, type Locale } from "../../i18n";
 import type { AppSnapshot, AuditEvent, DatabaseType, ImportJdbcDriverInput, InstallJdbcDriverInput, JdbcCacheSelection, JdbcDriverCapabilities, JdbcDriverRuntimeInfo, JdbcInstallProgress, JdbcRuntimeInstallProgress, JdbcStatus, JdbcStorageStatus, PolicyCheckResult, ProcessUsageInfo, ServerConfig, SettingsConfig } from "../../types";
 import type { UpdateState } from "../../lib/updater";

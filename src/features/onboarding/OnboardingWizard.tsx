@@ -2,8 +2,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import clsx from "clsx";
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, Download, FolderOpen, LoaderCircle, Send, ShieldAlert } from "lucide-react";
 import { cloneElement, useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type PointerEvent, type ReactElement, type ReactNode, type SelectHTMLAttributes } from "react";
-import welcomeLogo from "../../../resources/datanexa.png";
-import brandLogo from "../../../resources/icon.png";
+import welcomeLogo from "../../../resources/logo.png";
+import brandIcon from "../../../resources/icon.png";
 import agentArt from "../../../resources/onboarding/ill2-agent.png";
 import chooseArt from "../../../resources/onboarding/ill2-choose.png";
 import connectArt from "../../../resources/onboarding/ill2-connect.png";
@@ -411,7 +411,7 @@ export function OnboardingWizard({ t, locale, languageBusy, onLocaleChange, snap
       onAnimationEnd={(event) => { if (leaving && event.target === event.currentTarget) onExited(); }}>
       <div className="onboarding-aurora" aria-hidden="true" />
       <header className="onboarding-header">
-        {step !== "welcome" && <span className="onboarding-brand"><img src={brandLogo} alt="" />DataNexa</span>}
+        {step !== "welcome" && <span className="onboarding-brand"><img src={brandIcon} alt="" />DataNexa</span>}
         <div className="onboarding-header-actions">
           {step === "welcome" && <LanguageSwitcher t={t} locale={locale} disabled={busy || languageBusy || !snapshot} onChange={onLocaleChange} />}
           <button type="button" className="button ghost onboarding-skip" disabled={busy} onClick={() => void run("finish", () => onFinish(false))}>{text.skip}</button>
