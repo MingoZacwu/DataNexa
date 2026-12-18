@@ -17,34 +17,49 @@ function step(spring: Spring, dt: number) {
 function createJelly(slider: HTMLElement, reducedMotion: MediaQueryList) {
   const tail = { value: 0, velocity: 0 };
   const stretch = { value: 0, velocity: 0 };
+  let edge = 0;
+  let edgeTarget = 0;
   let lastTime: number | undefined;
   function tick(now: number) {
-    if (lastTime === undefined) return false;
-    const dt = Math.max(0, Math.min(.032, (now - lastTime) / 1000));
-    lastTime = now;
-    const moving = step(tail, dt);
-    const flexing = step(stretch, dt);
-    if (reducedMotion.matches || (!moving && !flexing)) {
+    if (reducedMotion.matches) {
       slider.style.removeProperty("transform");
-      tail.value = tail.velocity = stretch.value = stretch.velocity = 0;
+      tail.value = tail.velocity = stretch.value = stretch.velocity = edge = edgeTarget = 0;
       lastTime = undefined;
       return false;
     }
-    // Keep the spring separate from CSS translate so deformation cannot shift the snap point.
+    if (lastTime === undefined) return false;
+    const dt = Math.max(0, Math.min(.032, (now - lastTime) / 1000));
+    const moving = step(tail, dt);
+    const flexing = step(stretch, dt);
+    const easing = Math.abs(edgeTarget - edge) > .002;
+    edge = easing ? edge + (edgeTarget - edge) * (1 - Math.exp(-dt / .04)) : edgeTarget;
+    if (!moving && !flexing) tail.value = tail.velocity = stretch.value = stretch.velocity = 0;
+    const active = moving || flexing || easing;
+    lastTime = active ? now : undefined;
+    if (!active && !edge) {
+      slider.style.removeProperty("transform");
+      return false;
+    }
+    // Keep the snap point fixed while the surface stretches toward the pulled edge.
     const amount = stretch.value;
-    const scaleX = 1 + amount * (amount > 0 ? .30 : .16);
-    const scaleY = 1 - amount * (amount > 0 ? .16 : .20);
-    slider.style.transform = `translateX(${tail.value * 16}px) scale(${scaleX}, ${scaleY})`;
-    return true;
+    const tension = Math.abs(edge);
+    const scaleX = (1 + amount * (amount > 0 ? .30 : .16)) * (1 + tension * .08);
+    const scaleY = (1 - amount * (amount > 0 ? .16 : .20)) * (1 - tension * .03);
+    slider.style.transform = `translateX(${tail.value * 16}px) translateX(${edge * 5}%) scale(${scaleX}, ${scaleY})`;
+    return active;
   }
   return {
     tick,
-    push(delta: number) {
-      if (!delta || reducedMotion.matches) return;
-      const reversing = tail.value * Math.sign(delta) > .1;
-      tail.velocity -= delta * 1.5;
-      stretch.velocity += Math.abs(delta) * (reversing ? -1.5 : 1.5);
-      lastTime ??= performance.now();
+    push(delta: number, overshoot = 0) {
+      if (reducedMotion.matches) return;
+      const nextEdge = overshoot / (24 + Math.abs(overshoot));
+      if (delta) {
+        const reversing = tail.value * Math.sign(delta) > .1;
+        tail.velocity -= delta * 1.5;
+        stretch.velocity += Math.abs(delta) * (reversing ? -1.5 : 1.5);
+      }
+      if (delta || nextEdge !== edgeTarget) lastTime ??= performance.now();
+      edgeTarget = nextEdge;
     }
   };
 }
@@ -86,7 +101,7 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
   const sliderRef = useRef<HTMLSpanElement>(null);
   const capsuleRef = useRef<HTMLSpanElement>(null);
   const drag = useRef<Drag | null>(null);
-  const motion = useRef<{ push: (delta: number) => void; refresh: () => void }>();
+  const motion = useRef<{ push: (delta: number, overshoot?: number) => void; refresh: () => void }>();
   const floatTimer = useRef<number>();
 
   useLayoutEffect(() => {
@@ -124,7 +139,8 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
     const dock = dockRef.current!;
     const slider = sliderRef.current!;
     const paint = createAccentPainter(dock, capsuleRef.current!);
-    const spring = createJelly(slider, matchMedia("(prefers-reduced-motion: reduce)"));
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const spring = createJelly(slider, reducedMotion);
     let frame = 0;
 
     function tick(now: number) {
@@ -137,12 +153,13 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
       if (!frame) frame = requestAnimationFrame(tick);
     }
     motion.current = {
-      push(delta) {
-        spring.push(delta);
+      push(delta, overshoot) {
+        spring.push(delta, overshoot);
         refresh();
       },
       refresh
     };
+    reducedMotion.addEventListener("change", refresh);
     slider.addEventListener("transitionrun", refresh);
     slider.addEventListener("transitionend", refresh);
     slider.addEventListener("transitioncancel", refresh);
@@ -152,6 +169,7 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      reducedMotion.removeEventListener("change", refresh);
       slider.removeEventListener("transitionrun", refresh);
       slider.removeEventListener("transitionend", refresh);
       slider.removeEventListener("transitioncancel", refresh);
@@ -178,14 +196,15 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
   function moveSlider(clientX: number) {
     const current = drag.current!;
     const travel = current.slot * (tabs.length - 1);
-    const position = Math.max(0, Math.min(travel, clientX - current.origin));
+    const rawPosition = clientX - current.origin;
+    const position = Math.max(0, Math.min(travel, rawPosition));
     const delta = position - current.position;
     current.position = position;
     const progress = position / current.slot;
     current.target = Math.round(progress);
     const dock = dockRef.current!;
     dock.style.setProperty("--progress", `${progress * 100}%`);
-    motion.current?.push(delta);
+    motion.current?.push(delta, rawPosition - position);
   }
 
   function updateGlint(event: PointerEvent<HTMLElement>) {
@@ -223,7 +242,7 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
     if (dock.hasPointerCapture(pointerId)) dock.releasePointerCapture(pointerId);
     delete dock.dataset.dragging;
     dock.style.removeProperty("--progress");
-    motion.current?.refresh();
+    motion.current?.push(0);
   }
 
   useEffect(() => {

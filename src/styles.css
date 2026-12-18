@@ -507,12 +507,7 @@ p {
   align-items: center;
 }
 
-/* Portalled to <body> so the scrollable workspace cannot clip it.
-   Frosted glass: a strong blur turns the content below into soft colour, and
-   the saturation boost keeps that colour from washing out grey. The base fill
-   stays translucent enough to let that tint through, but not so translucent
-   that the labels lose contrast, so the selected row carries its state with a
-   filled blue pill instead of coloured text. */
+/* Portalled to <body> so the scrollable workspace cannot clip it. */
 .language-menu {
   position: fixed;
   z-index: 1200;
@@ -522,13 +517,6 @@ p {
   padding: 4px;
   border: 1px solid var(--line-strong, var(--line));
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-edge, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--glass-edge, transparent) 45%, transparent),
-    var(--soft-shadow);
-  backdrop-filter: blur(28px) saturate(200%);
-  -webkit-backdrop-filter: blur(28px) saturate(200%);
 }
 
 .language-menu-item {
@@ -1847,7 +1835,7 @@ p {
   border: 1px solid var(--line);
   border-radius: 6px;
   color: var(--ink);
-  background: color-mix(in srgb, var(--surface-strong) 84%, var(--line));
+  background: var(--popup-control-fill);
   cursor: pointer;
 }
 
@@ -2771,8 +2759,6 @@ pre {
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.32);
-  backdrop-filter: blur(12px);
 }
 
 .connection-dialog {
@@ -2785,14 +2771,6 @@ pre {
   transform: translate(-50%, -50%);
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--ink);
-  background: rgba(250, 253, 255, 0.94);
-  box-shadow: var(--shadow);
-}
-
-:root.dark .connection-dialog {
-  background: rgba(17, 24, 39, 0.96);
 }
 
 .dialog-titlebar {
@@ -3166,11 +3144,8 @@ pre {
   background: rgba(36, 107, 254, 0.1);
 }
 
-/* Frosted glass, matching .language-menu. The calendar sits inside the filter
-   dialog, whose transform container limits backdrop-filter to the dialog's own
-   contents, so the tint reads as a soft sheen rather than a view of the page
-   behind — portalling it out is not an option because Radix's focus trap then
-   steals focus and closes the dialog on the first click. */
+/* Keep the calendar inside the filter modal. Portalling it to body would
+   put it outside Radix's focus trap and dismiss the modal on selection. */
 .audit-calendar {
   position: absolute;
   z-index: 1200;
@@ -3180,13 +3155,6 @@ pre {
   padding: 10px;
   border: 1px solid var(--line-strong, var(--line));
   border-radius: 10px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--glass-edge, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--glass-edge, transparent) 45%, transparent),
-    var(--shadow);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 
 .audit-calendar-header,
@@ -3424,14 +3392,6 @@ pre {
   transform: translate(-50%, -50%);
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--ink);
-  background: rgba(250, 253, 255, 0.96);
-  box-shadow: var(--shadow);
-}
-
-:root.dark .policy-dialog {
-  background: rgba(17, 24, 39, 0.96);
 }
 
 .audit-dialog {
@@ -3444,14 +3404,6 @@ pre {
   transform: translate(-50%, -50%);
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--ink);
-  background: rgba(250, 253, 255, 0.96);
-  box-shadow: var(--shadow);
-}
-
-:root.dark .audit-dialog {
-  background: rgba(17, 24, 39, 0.96);
 }
 
 .detail-grid,

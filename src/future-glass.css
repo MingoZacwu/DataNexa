@@ -2576,7 +2576,7 @@ textarea:focus-visible,
   border: 1px solid color-mix(in srgb, var(--red) 28%, var(--line));
   border-radius: 7px;
   color: var(--ink);
-  background: color-mix(in srgb, var(--red) 7%, var(--surface-strong));
+  background: color-mix(in srgb, var(--red) 7%, var(--popup-control-fill));
 }
 
 .transfer-warning-icon {
@@ -2801,23 +2801,153 @@ textarea:focus {
   font-size: 26px;
 }
 
-.dialog-overlay {
-  z-index: 1000;
-  background: rgba(5, 9, 16, 0.42);
-  backdrop-filter: blur(14px) saturate(120%);
-  animation: overlay-in 180ms ease both;
+@property --popup-glint-strength {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
 }
 
-.connection-dialog,
-.policy-dialog,
-.audit-dialog {
-  z-index: 1001;
-  border-color: var(--line-strong);
+:root {
+  --popup-solid: #fafafa;
+  --popup-tint: rgb(250 250 250 / 38%);
+  --popup-float-tint: rgb(250 250 250 / 64%);
+  --popup-scrim: rgb(8 10 14 / 19%);
+  --popup-sampling: blur(6px) contrast(.78) brightness(1.18) saturate(165%);
+  --popup-control-mist: 28%;
+  --popup-section-mist: 20%;
+  --popup-rim: rgb(255 255 255 / 94%);
+  --popup-rim-reflection: rgb(255 255 255 / 55%);
+  --popup-rim-depth: rgb(32 38 50 / 12%);
+  --popup-halo: rgb(255 255 255 / 7%);
+  --popup-glint: rgb(95 143 220 / 9%);
+  --popup-muted: color-mix(in srgb, var(--muted) 42%, var(--ink));
+}
+
+:root.dark {
+  --popup-solid: #262628;
+  --popup-tint: rgb(48 48 48 / 42%);
+  --popup-float-tint: rgb(48 48 48 / 62%);
+  --popup-scrim: rgb(0 0 0 / 28%);
+  --popup-sampling: blur(6px) brightness(.94) saturate(155%);
+  --popup-control-mist: 55%;
+  --popup-section-mist: 27%;
+  --popup-rim: rgb(238 246 255 / 44%);
+  --popup-rim-reflection: rgb(225 238 255 / 19%);
+  --popup-rim-depth: rgb(0 0 0 / 24%);
+  --popup-halo: rgb(231 239 255 / 6%);
+  --popup-glint: rgb(222 236 255 / 7%);
+  --popup-muted: color-mix(in srgb, var(--muted) 48%, var(--ink));
+}
+
+.dialog-overlay {
+  z-index: 1000;
+  /* The overlay removes background detail; the surface keeps the remaining colour. */
+  background: var(--popup-scrim);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(14px) saturate(120%);
+}
+
+:is(.connection-dialog, .policy-dialog, .audit-dialog, .audit-calendar, .language-menu) {
+  --popup-fill: var(--popup-tint);
+  --popup-filter: var(--popup-sampling);
+  --popup-shadow: var(--shadow);
+  --popup-inner-glow: var(--popup-halo);
+  --popup-glint-color: var(--popup-glint);
+  --popup-glint-size: 150px 112px;
+  --popup-glint-position: 50% 50%;
+  --popup-glint-strength: 0;
+  /* A single light layer shines through the controls as the pointer crosses them. */
+  --popup-light-layers:
+    radial-gradient(ellipse var(--popup-glint-size) at var(--popup-glint-position),
+      color-mix(in srgb, var(--popup-glint-color) calc(var(--popup-glint-strength) * 100%), transparent), transparent 96%),
+    radial-gradient(ellipse 88% 82% at 50% 48%, var(--popup-inner-glow), transparent 82%);
+  --popup-rim-shadows:
+    inset 0 1.5px 1px var(--popup-rim),
+    inset 1px 0 1px var(--popup-rim-reflection),
+    inset -1px -1px 1px var(--popup-rim-reflection),
+    inset 0 0 5px var(--popup-rim-depth);
+  --muted: var(--popup-muted);
+  border-color: color-mix(in srgb, var(--ink) 15%, transparent);
   color: var(--ink);
-  background: color-mix(in srgb, var(--surface-strong) 95%, transparent);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
-  backdrop-filter: blur(30px) saturate(150%);
-  animation: dialog-in 220ms cubic-bezier(0.2, 0.72, 0.2, 1) both;
+  background-color: var(--popup-solid);
+  background-image: var(--popup-light-layers);
+  box-shadow: var(--popup-rim-shadows), var(--popup-shadow);
+}
+
+:is(.connection-dialog, .policy-dialog, .audit-dialog) {
+  --popup-control-fill: color-mix(in srgb, var(--surface-strong) var(--popup-control-mist), transparent);
+  --popup-section-fill: color-mix(in srgb, var(--popup-solid) var(--popup-section-mist), transparent);
+  z-index: 1001;
+  border-radius: calc(var(--card-radius) + 6px);
+}
+
+:is(.audit-calendar, .language-menu) {
+  --popup-fill: var(--popup-float-tint);
+  --popup-filter: blur(16px) saturate(145%);
+  --popup-shadow: var(--soft-shadow);
+  --popup-inner-glow: transparent;
+  --popup-glint-size: 82px 60px;
+}
+
+.policy-dialog:is(.revoke-write-dialog, .jdbc-remove-dialog, .jdbc-risk-dialog, .jdbc-cache-dialog, .migration-dialog, .access-dialog.compact, :has(> .transfer-warning)) {
+  --popup-fill: color-mix(in srgb, var(--popup-solid) 36%, var(--popup-tint));
+  --popup-glint-color: color-mix(in srgb, var(--popup-glint) 68%, transparent);
+  --popup-glint-size: 132px 92px;
+  --popup-enter: popup-fade-in;
+}
+
+/* Filter the material, not the calendar's ancestor: the calendar needs the
+   form controls in its backdrop without leaving Radix's focus scope. */
+.policy-dialog.audit-filter-dialog {
+  --popup-filter: none;
+  --popup-enter: audit-filter-in;
+  background: transparent;
+  box-shadow: var(--popup-shadow);
+}
+
+.audit-filter-dialog::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--popup-solid);
+  background-image: var(--popup-light-layers);
+  box-shadow: var(--popup-rim-shadows);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :is(.connection-dialog, .policy-dialog, .audit-dialog, .audit-calendar, .language-menu) {
+    background-color: var(--popup-fill);
+    -webkit-backdrop-filter: var(--popup-filter);
+    backdrop-filter: var(--popup-filter);
+  }
+
+  .audit-filter-dialog::before {
+    background-color: var(--popup-fill);
+    -webkit-backdrop-filter: var(--popup-sampling);
+    backdrop-filter: var(--popup-sampling);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-overlay {
+    animation: popup-fade-in 160ms ease-out;
+  }
+
+  :is(.connection-dialog, .policy-dialog, .audit-dialog) {
+    animation: var(--popup-enter, dialog-in) 200ms cubic-bezier(0.2, 0.72, 0.2, 1);
+  }
+
+  :is(.connection-dialog, .policy-dialog, .audit-dialog, .audit-calendar, .language-menu) {
+    transition: --popup-glint-strength 260ms ease-out;
+  }
+
+  :is(.connection-dialog, .policy-dialog, .audit-dialog, .audit-calendar, .language-menu)[data-popup-glint] {
+    --popup-glint-strength: 1;
+    transition-duration: 120ms;
+  }
 }
 
 .connection-dialog {
@@ -2826,10 +2956,19 @@ textarea:focus {
   overflow: hidden;
 }
 
-:root.dark .connection-dialog,
-:root.dark .policy-dialog,
-:root.dark .audit-dialog {
-  background: rgba(15, 21, 30, 0.94);
+/* Keep compound controls responsible for their own fill, not their nested inputs. */
+:is(.connection-dialog, .policy-dialog, .audit-dialog) :is(
+  .field :is(input:not([type="checkbox"], [type="radio"]), select, textarea),
+  .audit-filter-grid :is(input, select),
+  .policy-panel textarea,
+  .db-type-option,
+  .dialog-titlebar .icon-button
+) {
+  background-color: var(--popup-control-fill);
+}
+
+:root :is(.connection-dialog, .policy-dialog, .audit-dialog) :is(.dialog-titlebar .icon-button:hover, .button.soft, .db-type-option.selected) {
+  background-color: color-mix(in srgb, var(--blue) 9%, var(--popup-control-fill));
 }
 
 .dialog-titlebar {
@@ -2918,11 +3057,15 @@ textarea:focus {
   background: color-mix(in srgb, var(--surface) 66%, transparent);
 }
 
+:root .connection-dialog .form-section {
+  background: var(--popup-section-fill);
+}
+
 .detail-grid div {
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  background: var(--popup-section-fill);
 }
 
 .toast-viewport {
@@ -2961,8 +3104,9 @@ textarea:focus {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 
-@keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes dialog-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 10px)) scale(0.985); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes popup-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 5px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
+@keyframes audit-filter-in { from { transform: translate(-50%, calc(-50% + 5px)); } to { transform: translate(-50%, -50%); } }
 @keyframes toast-out { from { opacity: 1; transform: translateX(0) scale(1); } to { opacity: 0; transform: translateX(12px) scale(0.98); } }
 
 @media (max-width: 1240px) {
@@ -3133,6 +3277,38 @@ textarea:focus {
 
 .audit-sql-section {
   gap: 2px;
+}
+
+@media (forced-colors: none) {
+  .audit-sql-section pre::-webkit-scrollbar {
+    height: 6px;
+  }
+
+  .audit-sql-section pre::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .audit-sql-section pre::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .audit-sql-section pre::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--muted) 42%, transparent);
+  }
+
+  .audit-sql-section pre::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--muted) 66%, transparent);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .audit-sql-section pre {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
+    }
+  }
 }
 
 @media (max-width: 1240px) {

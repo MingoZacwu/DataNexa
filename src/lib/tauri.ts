@@ -212,7 +212,7 @@ const mockSnapshot: AppSnapshot = {
       reason: null,
       elapsed_ms: 12,
       row_count: 10,
-      sql: "SELECT id, name FROM accounts LIMIT 10",
+      sql: "SELECT product_code, warehouse_code, stock_on_hand, reserved_quantity, available_quantity, reorder_threshold, last_counted_at FROM demo_inventory WHERE warehouse_code = 'DEMO-WH' AND available_quantity < reorder_threshold ORDER BY available_quantity ASC, product_code ASC LIMIT 10",
       access_source: "token",
       token_id: "preview-token",
       token_name: "Codex",

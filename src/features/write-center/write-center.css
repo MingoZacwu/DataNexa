@@ -1117,7 +1117,7 @@
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface-strong);
+  background: var(--popup-control-fill);
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
@@ -1127,7 +1127,7 @@
 
 .write-schema-chip.active {
   border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
-  background: color-mix(in srgb, var(--blue) 12%, var(--surface-strong));
+  background: color-mix(in srgb, var(--blue) 12%, var(--popup-control-fill));
   color: var(--blue);
 }
 
@@ -1139,7 +1139,7 @@
   padding: 0 6px 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface-strong);
+  background: var(--popup-control-fill);
   color: var(--muted);
 }
 
@@ -1297,7 +1297,7 @@
   cursor: pointer;
 }
 
-.write-picker-row:hover { background: var(--surface-strong); }
+.write-picker-row:hover { background: var(--popup-control-fill); }
 
 .write-picker-row.selected {
   border-color: color-mix(in srgb, var(--blue) 35%, var(--line));

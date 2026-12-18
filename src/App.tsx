@@ -16,6 +16,7 @@ import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName, writeTools
 import { detectThemeMode, persistThemeMode, resolveTheme, systemTheme } from "./app/theme";
 import { hasSeenBackgroundRunTip, markBackgroundRunTip } from "./app/tips";
 import type { AuditFilters, EffectiveTheme, SettingsTab, ThemeMode, ToastMessage, ToastTone, View } from "./app/types";
+import { usePopupGlint } from "./app/usePopupGlint";
 import { buildAgentPrompt, compactConnectionError, enabledAccessTokens, formatConnectionTest, formatDiagnostics, newConnectionDraft, toolDisplayName, updateScrollFade, useScrollFade, viewTitle } from "./app/utils";
 import { AuditMigrationDialog, AuditMigrationReminder, LanguageSwitcher, NavButton, SidebarFooter, SidebarUpdateReminder, WindowControls, WindowDragRegion } from "./components/chrome";
 import { IconTooltip, ToastViewport } from "./components/ui";
@@ -121,6 +122,7 @@ function App({ firstRun }: { firstRun: boolean }) {
   const mcpActivityPlayingRef = useRef(false);
   const mcpActivityTimerRef = useRef<number | undefined>(undefined);
   const stageScrollFadeRef = useScrollFade();
+  usePopupGlint();
 
   useEffect(() => {
     activeViewRef.current = activeView;
