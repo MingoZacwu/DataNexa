@@ -170,7 +170,7 @@
 .onboarding .field { min-width: 0; }
 .onboarding .field :is(input, select) { min-height: 40px; border-radius: 11px; }
 .onboarding-form .field :is(input, select) {
-  background: color-mix(in srgb, var(--surface-strong) 55%, transparent);
+  background-color: color-mix(in srgb, var(--surface-strong) 55%, transparent);
 }
 .onboarding-connection-field { position: relative; min-width: 0; }
 .onboarding-form .field [aria-invalid="true"],
@@ -209,9 +209,6 @@
   transform: rotate(45deg);
 }
 .onboarding-field-error svg { flex: none; margin-top: 1px; color: var(--red); }
-.onboarding-port { appearance: textfield; }
-.onboarding-port::-webkit-inner-spin-button,
-.onboarding-port::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .onboarding .onboarding-file {
   display: grid;
   justify-items: center;

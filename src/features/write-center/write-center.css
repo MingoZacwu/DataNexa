@@ -1078,6 +1078,20 @@
   border-radius: 8px;
   background: var(--popup-control-fill);
   color: var(--muted);
+  box-shadow: var(--text-field-halo-rest);
+}
+
+.write-picker-search:has(> input:read-write:focus) {
+  box-shadow: var(--text-field-halo-active);
+}
+
+:where(:root:not([data-field-pointer-input])) .write-picker-search:has(> input:focus-visible) {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .write-picker-search { transition: box-shadow 180ms ease-out; }
 }
 
 .write-picker-search input {
@@ -1089,6 +1103,7 @@
   font-size: 13px;
 }
 
+.write-picker-search input:read-write { box-shadow: none; }
 .write-picker-search input:focus { outline: none; }
 
 /* The field owns the outline; a bordered button inside it would double the

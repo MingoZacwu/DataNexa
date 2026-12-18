@@ -1339,6 +1339,9 @@ function App({ firstRun }: { firstRun: boolean }) {
           </aside>
 
           <main className="workspace">
+            {activeView === "settings" && snapshot && (
+              <div className={clsx("about-bottom-aurora", settingsTab === "about" && "is-active")} aria-hidden="true" />
+            )}
             <header className="topbar">
               <div className="page-title-block">
                 <h1 ref={workspaceTitleRef} tabIndex={-1}>{viewTitle(t, activeView)}</h1>

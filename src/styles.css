@@ -2619,8 +2619,29 @@ select {
   height: var(--control-height);
 }
 
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 select {
-  padding-right: 30px;
+  padding-right: 36px;
+}
+
+@media (forced-colors: none) {
+  select {
+    --select-chevron-stops: transparent calc(50% - 1px), var(--muted) calc(50% - .5px), var(--muted) calc(50% + .5px), transparent calc(50% + 1px);
+    appearance: none;
+    background-image: linear-gradient(45deg, var(--select-chevron-stops)), linear-gradient(135deg, var(--select-chevron-stops));
+    background-position: right 16px center, right 12px center;
+    background-size: 5px 6px;
+    background-repeat: no-repeat;
+  }
 }
 
 textarea {
@@ -2629,9 +2650,8 @@ textarea {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
 }
 
-input:focus,
-select:focus,
-textarea:focus {
+input:where([type="checkbox"], [type="radio"]):focus,
+:where(:root:not([data-field-pointer-input])) :is(input, select, textarea):focus-visible {
   border-color: rgba(36, 107, 254, 0.55);
   box-shadow: 0 0 0 4px rgba(36, 107, 254, 0.12);
 }
@@ -3090,23 +3110,26 @@ pre {
 .audit-filter-grid input,
 .audit-filter-grid select {
   min-height: 38px;
-  padding: 0 11px;
+  padding-block: 0;
+  padding-left: 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink);
-  background: var(--surface);
+  background-color: var(--surface);
   outline: none;
   font: inherit;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.audit-filter-grid input {
+  padding-right: 11px;
 }
 
 .audit-filter-grid select {
-  appearance: none;
-  padding-right: 38px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 18px) 16px, calc(100% - 13px) 16px;
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .audit-filter-grid input { transition: border-color 140ms ease, box-shadow 180ms ease-out; }
 }
 
 .audit-date-input::placeholder {
@@ -3235,10 +3258,9 @@ pre {
   font-weight: 700;
 }
 
-.audit-filter-grid input:focus,
-.audit-filter-grid select:focus {
+:where(:root:not([data-field-pointer-input])) .audit-filter-grid :is(input, select):focus-visible {
   border-color: var(--blue);
-  box-shadow: 0 0 0 3px rgba(36, 107, 254, 0.12);
+  box-shadow: var(--text-field-shadow, 0 0 0 3px rgba(36, 107, 254, 0.12));
 }
 
 .audit-filter-grid input[type="date"] {

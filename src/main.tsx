@@ -51,6 +51,14 @@ document.documentElement.dataset.systemMaterial = "fallback";
 document.documentElement.dataset.theme = themeMode;
 document.documentElement.classList.toggle("dark", themeMode === "dark" || (themeMode === "system" && systemPrefersDark));
 
+// Editable inputs can match :focus-visible on a pointer click in WebKit.
+window.addEventListener("pointerdown", () => {
+  document.documentElement.dataset.fieldPointerInput = "";
+}, { capture: true, passive: true });
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Tab") delete document.documentElement.dataset.fieldPointerInput;
+}, true);
+
 // Forward global script errors and unhandled promise rejections to the Rust
 // debug log so runtime failures are captured even when no toast is shown.
 window.addEventListener("error", (event) => {

@@ -44,6 +44,9 @@
   --shadow: 0 24px 70px rgba(29, 45, 70, 0.16);
   --soft-shadow: 0 5px 14px rgba(33, 55, 86, 0.075);
   --glow-blue: 0 0 0 1px rgba(36, 107, 254, 0.14), 0 6px 16px rgba(36, 107, 254, 0.09);
+  --focus-outline: 2px solid color-mix(in srgb, var(--blue) 75%, white);
+  --text-field-halo-rest: 0 0 14px -1px transparent;
+  --text-field-halo-active: 0 0 14px -1px color-mix(in srgb, var(--blue) 24%, transparent);
 }
 
 :root.dark {
@@ -66,6 +69,7 @@
   --shadow: 0 30px 90px rgba(0, 0, 0, 0.46);
   --soft-shadow: 0 7px 18px rgba(0, 0, 0, 0.20);
   --glow-blue: 0 0 0 1px rgba(104, 149, 255, 0.18), 0 8px 20px rgba(34, 91, 210, 0.13);
+  --text-field-halo-active: 0 0 14px -1px color-mix(in srgb, color-mix(in srgb, var(--blue) 62%, white) 23%, transparent);
 }
 
 html,
@@ -122,11 +126,10 @@ textarea {
 }
 
 button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--blue) 75%, white);
+input:where([type="checkbox"], [type="radio"]):focus-visible,
+[tabindex]:not(:where(input, select, textarea)):focus-visible,
+:where(:root:not([data-field-pointer-input])) :is(input, select, textarea):focus-visible {
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 
@@ -421,14 +424,10 @@ textarea:focus-visible,
   position: relative;
 }
 
-:root[data-platform="macos"] .workspace,
-:root[data-platform="other"] .workspace,
 :root[data-system-material="enabled"] .workspace {
   border-radius: 12px 0 0 12px;
 }
 
-:root[data-platform="macos"] .workspace::before,
-:root[data-platform="other"] .workspace::before,
 :root[data-system-material="enabled"] .workspace::before {
   content: "";
   position: absolute;
@@ -2698,16 +2697,28 @@ textarea {
   border-color: var(--line-strong);
   border-radius: 7px;
   color: var(--ink);
-  background: color-mix(in srgb, var(--surface-strong) 90%, transparent);
+  background-color: color-mix(in srgb, var(--surface-strong) 90%, transparent);
   box-shadow: inset 0 1px 0 var(--glass-edge);
   font-size: 12px;
 }
 
-input:focus,
-select:focus,
-textarea:focus {
+input:where([type="checkbox"], [type="radio"]):focus,
+:where(:root:not([data-field-pointer-input])) :is(input, select, textarea):focus-visible {
   border-color: color-mix(in srgb, var(--blue) 60%, var(--line));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 12%, transparent), inset 0 1px 0 var(--glass-edge);
+}
+
+:is(input, textarea):read-write {
+  --text-field-shadow: var(--text-field-halo, var(--text-field-halo-rest)), inset 0 1px 0 var(--glass-edge);
+  box-shadow: var(--text-field-shadow);
+}
+
+:is(input, textarea):read-write:focus {
+  --text-field-halo: var(--text-field-halo-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(input, textarea):read-write { transition: box-shadow 180ms ease-out; }
 }
 
 .switch-row {
@@ -3914,6 +3925,74 @@ textarea:focus {
   }
 }
 
+@property --about-bottom-aurora-play-state {
+  syntax: "<custom-ident>";
+  inherits: false;
+  initial-value: paused;
+}
+
+/* Fill the workspace padding without entering the clipped settings stage. */
+.workspace > .about-bottom-aurora {
+  --about-bottom-aurora-height: 34%;
+  --about-bottom-aurora-strength: 20%;
+  --about-bottom-aurora-period: 32s;
+  --about-bottom-aurora-enter: 700ms;
+  --about-bottom-aurora-exit: 500ms;
+  --about-bottom-aurora-enter-delay: 80ms;
+  --about-bottom-aurora-pink: rgb(236 136 189);
+  --about-bottom-aurora-falloff: linear-gradient(to bottom, transparent 8%, rgb(0 0 0 / .14) 32%, rgb(0 0 0 / .52) 61%, #000 92%);
+  position: absolute;
+  z-index: 0;
+  inset: auto 0 0;
+  height: var(--about-bottom-aurora-height);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background-image:
+    radial-gradient(closest-side, color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--blue) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--about-bottom-aurora-pink) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent);
+  background-repeat: no-repeat;
+  background-size: 46% 172%;
+  background-position: -43% -13%, -10% -19%, 31% -7%, 63% -20%, 108% -9%, 140% -17%;
+  mask-image: var(--about-bottom-aurora-falloff);
+  -webkit-mask-image: var(--about-bottom-aurora-falloff);
+}
+
+:root.dark .about-bottom-aurora { --about-bottom-aurora-strength: 12%; }
+
+.about-bottom-aurora.is-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .about-bottom-aurora {
+    animation: about-bottom-aurora-travel var(--about-bottom-aurora-period) ease-in-out infinite alternate;
+    animation-play-state: var(--about-bottom-aurora-play-state, paused);
+    /* Freeze the current phase after the fade without removing the animation. */
+    transition: opacity var(--about-bottom-aurora-exit) ease-out,
+                visibility 0s var(--about-bottom-aurora-exit),
+                --about-bottom-aurora-play-state var(--about-bottom-aurora-exit) step-end allow-discrete;
+  }
+
+  .about-bottom-aurora.is-active {
+    --about-bottom-aurora-play-state: running;
+    transition: opacity var(--about-bottom-aurora-enter) ease-out var(--about-bottom-aurora-enter-delay);
+  }
+
+  @starting-style {
+    .about-bottom-aurora.is-active { opacity: 0; }
+  }
+}
+
+@keyframes about-bottom-aurora-travel {
+  to { background-position: -34% -20%, -2% -8%, 27% -16%, 74% -10%, 102% -18%, 151% -9%; }
+}
+
 /* About: keep the moving backdrop, glass cuts and Gelight strip in one sampling surface. */
 .about-page {
   --about-inset: 22px;
@@ -3947,7 +4026,7 @@ textarea:focus {
 .about-glass-backdrop { z-index: -1; }
 
 /* Stationary monochrome dither breaks up color steps after the moving layers are painted. */
-.about-glass-backdrop::after {
+:is(.about-glass-backdrop, .about-bottom-aurora)::after {
   content: "";
   position: absolute;
   inset: 0;

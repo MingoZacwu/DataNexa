@@ -534,7 +534,7 @@ export function OnboardingWizard({ t, locale, languageBusy, onLocaleChange, snap
                         <ConnectionField name="jdbcUrl" invalid={invalidField} label={t.connectionDialog.jdbcUrl} span><input required placeholder="jdbc:vendor:…" autoComplete="off" value={draft.jdbc_url ?? ""} onChange={(event) => patchDraft({ jdbc_url: event.target.value })} /></ConnectionField>
                       </> : <>
                         <ConnectionField name="host" invalid={invalidField} label={t.connectionDialog.host}><input required value={draft.host ?? ""} onChange={(event) => patchDraft({ host: event.target.value })} /></ConnectionField>
-                        <ConnectionField name="port" invalid={invalidField} label={t.connectionDialog.port}><input className="onboarding-port" type="number" min={1} max={65535} required value={draft.port ?? ""} onChange={(event) => patchDraft({ port: event.target.value ? Number(event.target.value) : null })} /></ConnectionField>
+                        <ConnectionField name="port" invalid={invalidField} label={t.connectionDialog.port}><input type="number" min={1} max={65535} required value={draft.port ?? ""} onChange={(event) => patchDraft({ port: event.target.value ? Number(event.target.value) : null })} /></ConnectionField>
                         <ConnectionField name="database" invalid={invalidField} label={t.connectionDialog.database} span><input required value={draft.database} onChange={(event) => patchDraft({ database: event.target.value })} /></ConnectionField>
                       </>}
                       <Field label={t.connectionDialog.username}>
