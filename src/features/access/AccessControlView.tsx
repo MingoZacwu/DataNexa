@@ -93,7 +93,7 @@ export function AccessControlView({
             ? <AccessHeading label={t.access.mcpTokens} count={String(tokens.length)} />
             : <AccessHeading label={pt.title} count={plugins.grants ? String(plugins.grants.length) : "—"} />}
           <div className="access-token-list page-scroll-list" hidden={subject !== "tokens"}>
-            {tokens.length === 0 ? <AccessListEmpty kind="token" label={t.access.emptyList} /> : !requireToken ? <div className="empty-state">{t.access.authenticationRequired}</div> : tokens.map((token) => (
+            {tokens.length === 0 ? <AccessListEmpty label={t.access.emptyList} /> : !requireToken ? <div className="empty-state">{t.access.authenticationRequired}</div> : tokens.map((token) => (
               <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
                 <button type="button" className="access-token-select" onClick={() => onSelectedIdChange(token.id)}>
                   <span className="token-glyph"><KeyRound size={17} /></span>
@@ -112,7 +112,7 @@ export function AccessControlView({
             {!plugins.grants && (plugins.loadFailed
               ? <div className="empty-state" role="alert">{pt.loadFailed} <button type="button" className="button ghost" onClick={() => void plugins.refresh()}>{pt.retry}</button></div>
               : <div className="empty-state" role="status">{pt.loading}</div>)}
-            {plugins.grants?.length === 0 && <AccessListEmpty kind="plugin" label={pt.empty} />}
+            {plugins.grants?.length === 0 && <AccessListEmpty label={pt.empty} />}
             {plugins.grants?.map((grant) => (
               <div className={clsx("access-token-row access-plugin-row", grant.id === selectedPlugin?.id && "selected")} key={grant.id}>
                 <button type="button" className="access-token-select" onClick={() => setPluginId(grant.id)}>

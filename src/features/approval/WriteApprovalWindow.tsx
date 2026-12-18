@@ -1,7 +1,10 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Check, ChevronRight, Code2, Database, KeyRound, MessageSquare, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, Code2, Database, KeyRound, MessageSquare, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
+import deleteArt from "../../../resources/approval/approval-delete.png";
+import updateArt from "../../../resources/approval/approval-update.png";
+import writeArt from "../../../resources/approval/approval-write.png";
 import brandLogoUrl from "../../../resources/datanexa.png";
 import { detectLocale, formatMessage, normalizeLocale } from "../../i18n";
 import { detectThemeMode, resolveTheme, systemTheme } from "../../app/theme";
@@ -68,7 +71,7 @@ export function WriteApprovalWindow({ previewMode: preview }: { previewMode: boo
   const heading = operation === "delete" ? t.deleteTitle : operation === "insert" ? t.insertTitle : t.updateTitle;
   const approveLabel = operation === "delete" ? t.approveDelete : operation === "insert" ? t.approveInsert : t.approveUpdate;
   // Unknown state falls back to the neutral update illustration.
-  const illustration = operation === "insert" ? "insert" : operation === "delete" ? "delete" : "update";
+  const illustrationUrl = operation === "insert" ? writeArt : operation === "delete" ? deleteArt : updateArt;
   const expiresAt = request ? Date.parse(request.expires_at) : NaN;
   const remainingSeconds = Number.isFinite(expiresAt) ? Math.max(0, Math.ceil((expiresAt - now) / 1000)) : 0;
   const expired = Boolean(request?.status === "pending" && (!Number.isFinite(expiresAt) || now >= expiresAt));
@@ -326,18 +329,7 @@ export function WriteApprovalWindow({ previewMode: preview }: { previewMode: boo
     <section className={`write-approval-window${operation === "delete" ? " is-delete" : ""}`} aria-label={t.title}>
       <aside className="wa-context" onMouseDown={startDrag}>
         <div className="wa-illustration" aria-hidden="true">
-          <div className="wa-record wa-record-back" />
-          <div className="wa-record wa-record-front">
-            <div className="wa-record-heading" />
-            <div className="wa-record-line" />
-            <div className={`wa-record-line wa-record-short${illustration === "delete" ? " wa-record-removed" : ""}`} />
-            {illustration === "insert"
-              ? <div className="wa-record-newrow"><Plus size={8} /><span /></div>
-              : <div className="wa-record-edit"><span /><span /></div>}
-          </div>
-          <div className={`wa-record-badge${illustration === "delete" ? " wa-record-badge-delete" : ""}`}>
-            {illustration === "delete" ? <Trash2 size={13} /> : illustration === "insert" ? <Plus size={14} /> : <Pencil size={14} />}
-          </div>
+          <img src={illustrationUrl} alt="" draggable={false} />
         </div>
         <div className="wa-identity"><div className="wa-meta-label"><Database size={13} />{t.connection}</div><div className="wa-identity-name">{approval?.connection_name ?? "—"}</div></div>
         <div className="wa-identity"><div className="wa-meta-label"><KeyRound size={13} />{approval?.request.token_id?.startsWith("plugin:") ? (locale === "zh-CN" ? "插件" : "Plugin") : t.token}</div><div className="wa-identity-name">{approval?.token_name ?? "—"}</div></div>

@@ -552,85 +552,22 @@
   line-height: 1.55;
 }
 
-/* Two stacked record cards with a soft tint behind them and a small solid badge
-   in the corner, the same construction the approval window uses. The badge is an
-   amber warning triangle: this connection is not eligible for writes, so the mark
-   is a caution rather than an action glyph. */
-.write-art {
-  position: relative;
+.write-unsupported-art {
   display: block;
-  width: 92px;
-  height: 84px;
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 2px 4px rgb(27 52 86 / 9%))
+    drop-shadow(0 12px 20px rgb(27 52 86 / 15%));
 }
 
-.write-art-card {
-  position: absolute;
-  width: 62px;
-  height: 72px;
-  border: 1px solid var(--line-strong, var(--line));
-  border-radius: 8px;
-  box-shadow: var(--soft-shadow);
-}
-
-.write-art-back {
-  left: 24px;
-  top: 0;
-  background: color-mix(in srgb, var(--amber) 10%, var(--surface-strong));
-  transform: rotate(9deg);
-}
-
-.write-art-front {
-  left: 6px;
-  top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 12px 10px;
-  background: var(--surface-strong);
-  transform: rotate(-6deg);
-}
-
-.write-art-heading {
-  width: 22px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--muted);
-}
-
-.write-art-line {
-  width: 38px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--line-strong, var(--line));
-}
-
-.write-art-line.short {
-  width: 26px;
-}
-
-.write-art-badge {
-  position: absolute;
-  right: 0;
-  bottom: 2px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid #ffce73;
-  border-radius: 8px;
-  color: #3d2a05;
-  background: linear-gradient(145deg, #ffd166, #f0a92a 72%);
-  box-shadow: var(--soft-shadow);
-}
-
-:root.dark .write-art-badge {
-  border-color: #7a5a18;
-  color: #2a1c04;
-  background: linear-gradient(145deg, #ffcf5c, #e09a1f 72%);
-}
-
-.write-art-badge svg {
-  stroke-width: 2.2;
+:root.dark .write-unsupported-art {
+  filter:
+    drop-shadow(0 3px 6px rgb(0 0 0 / 26%))
+    drop-shadow(0 14px 24px rgb(0 0 0 / 44%));
 }
 
 /* Selected writable tables. */
@@ -1192,8 +1129,21 @@
 }
 
 .write-picker-failure-art {
-  width: 172px;
-  height: auto;
+  display: block;
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 2px 4px rgb(120 78 16 / 10%))
+    drop-shadow(0 12px 20px rgb(120 78 16 / 16%));
+}
+
+:root.dark .write-picker-failure-art {
+  filter:
+    drop-shadow(0 3px 6px rgb(0 0 0 / 28%))
+    drop-shadow(0 14px 24px rgb(0 0 0 / 46%));
 }
 
 .write-picker-failure-title {
@@ -1213,73 +1163,6 @@
 
 .write-picker-failure .button {
   margin-top: 16px;
-}
-
-/* Illustration colors ride on theme variables so one drawing serves light and
-   dark: the backdrop blushes red, the database stays blue, the spark is red. */
-.write-picker-failure-art .pf-backdrop {
-  fill: color-mix(in srgb, var(--red) 7%, transparent);
-}
-
-.write-picker-failure-art .pf-body {
-  fill: color-mix(in srgb, var(--blue) 9%, transparent);
-  stroke: color-mix(in srgb, var(--blue) 55%, transparent);
-  stroke-width: 2;
-}
-
-.write-picker-failure-art .pf-disc {
-  fill: none;
-  stroke: color-mix(in srgb, var(--blue) 40%, transparent);
-  stroke-width: 2;
-}
-
-.write-picker-failure-art .pf-lid {
-  fill: color-mix(in srgb, var(--blue) 16%, transparent);
-  stroke: color-mix(in srgb, var(--blue) 55%, transparent);
-  stroke-width: 2;
-}
-
-.write-picker-failure-art .pf-socket {
-  fill: var(--surface-strong);
-  stroke: color-mix(in srgb, var(--blue) 55%, transparent);
-  stroke-width: 2;
-}
-
-.write-picker-failure-art .pf-pin {
-  fill: color-mix(in srgb, var(--blue) 55%, transparent);
-}
-
-.write-picker-failure-art .pf-cable {
-  fill: none;
-  stroke: color-mix(in srgb, var(--muted) 75%, transparent);
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.write-picker-failure-art .pf-plug {
-  fill: var(--surface-strong);
-  stroke: color-mix(in srgb, var(--muted) 80%, transparent);
-  stroke-width: 2;
-}
-
-.write-picker-failure-art .pf-prong {
-  stroke: color-mix(in srgb, var(--muted) 80%, transparent);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-}
-
-.write-picker-failure-art .pf-bolt {
-  fill: none;
-  stroke: var(--red);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.write-picker-failure-art .pf-ray {
-  stroke: color-mix(in srgb, var(--red) 65%, transparent);
-  stroke-width: 2;
-  stroke-linecap: round;
 }
 
 .write-picker-row {

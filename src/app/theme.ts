@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { EffectiveTheme, ThemeMode } from "./types";
 
 const THEME_STORAGE_KEY = "datanexa.theme";
@@ -25,4 +26,20 @@ export function persistThemeMode(mode: ThemeMode) {
   if (typeof window !== "undefined") {
     window.localStorage.setItem(THEME_STORAGE_KEY, mode);
   }
+}
+
+function subscribeDarkTheme(onStoreChange: () => void) {
+  if (typeof document === "undefined") return () => {};
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
+function getDarkThemeSnapshot() {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+}
+
+/** Tracks the effective `.dark` class on `<html>` across main and auxiliary windows. */
+export function useDarkTheme(): boolean {
+  return useSyncExternalStore(subscribeDarkTheme, getDarkThemeSnapshot, () => false);
 }

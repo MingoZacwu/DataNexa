@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot, Check, Database, List, Puzzle, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import pluginArt from "../../../resources/approval/approval-plugin.png";
 import brandLogo from "../../../resources/datanexa.png";
 import { detectLocale, formatMessage } from "../../i18n";
 import { writeMessages } from "../../write-i18n";
@@ -127,7 +128,9 @@ export function PluginApprovalWindow() {
 
   return <section className="write-approval-window is-plugin-approval" aria-labelledby="plugin-approval-heading">
     <aside className="wa-context" onMouseDown={drag}>
-      <PlugIllustration />
+      <div className="wa-illustration plugin-approval-illustration" aria-hidden="true">
+        <img src={pluginArt} alt="" draggable={false} />
+      </div>
       <div className="wa-identity">
         <div className="wa-meta-label"><Puzzle size={13} aria-hidden="true" />{zh ? "插件" : "Plugin"}</div>
         <div className="wa-identity-name" title={approval?.plugin_name}>{approval?.plugin_name ?? "—"}</div>
@@ -169,24 +172,4 @@ export function PluginApprovalWindow() {
       </footer>
     </div>
   </section>;
-}
-
-function PlugIllustration() {
-  return <svg className="plugin-approval-illustration" viewBox="0 0 88 88" width="88" height="88" aria-hidden="true" focusable="false">
-    <defs>
-      <radialGradient id="plugin-glass-halo" cx="30%" cy="20%" r="80%"><stop offset="0" className="plugin-art-halo-lit" /><stop offset="1" className="plugin-art-halo-fade" /></radialGradient>
-      <linearGradient id="plugin-glass-plug" x1="0" y1="0" x2="0.85" y2="1"><stop offset="0" className="plugin-art-glass-lit" /><stop offset="1" className="plugin-art-glass-tint" /></linearGradient>
-      <linearGradient id="plugin-glass-socket" x1="0" y1="0" x2="0.75" y2="1"><stop offset="0" className="plugin-art-glass-lit" /><stop offset="0.65" className="plugin-art-glass-soft" /><stop offset="1" className="plugin-art-glass-tint" /></linearGradient>
-    </defs>
-    <circle cx="44" cy="44" r="33" fill="url(#plugin-glass-halo)" />
-    <g transform="rotate(-42 44 44)" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M10 44h8m52 0h8" className="plugin-art-wire" />
-      <path d="M32 39h11m-11 10h11" className="plugin-art-line" />
-      <path d="M19 38a4 4 0 0 1 4-4h9v20h-9a4 4 0 0 1-4-4Z" className="plugin-art-shape" fill="url(#plugin-glass-plug)" />
-      <path d="M53 34h13a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H53Z" className="plugin-art-shape" fill="url(#plugin-glass-socket)" />
-      <path d="M21 39a3 3 0 0 1 3-3h6m25 0h10a3 3 0 0 1 3 3" className="plugin-art-reflection" />
-      <path d="M53 39h5m-5 10h5" className="plugin-art-line" />
-    </g>
-    <path d="M19 23h8m-4-4v8m38 39h6m-3-3v6" className="plugin-art-detail" strokeLinecap="round" />
-  </svg>;
 }

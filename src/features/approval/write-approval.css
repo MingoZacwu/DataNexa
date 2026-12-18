@@ -104,30 +104,41 @@
 .wa-identity-name { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .wa-brand { display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin-top: auto; padding-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: -.25px; }
 .wa-brand img { display: block; width: 28px; height: 28px; object-fit: contain; }
-.wa-illustration { width: 89px; height: 81px; margin: 3px auto 0; position: relative; flex: 0 0 auto; }
-/* One illustration serves all three operations: the accent colour and the
-   badge glyph change, and the card body shows what happens to the record. */
-.wa-record { position: absolute; width: 61px; height: 70px; border: 1px solid var(--line-strong); border-radius: 7px; box-shadow: var(--soft-shadow); }
-.wa-record-back { left: 23px; top: 0; background: var(--wa-accent-soft); transform: rotate(9deg); }
-.wa-record-front { left: 5px; top: 7px; background: var(--wa-surface); transform: rotate(-6deg); padding: 11px 9px; }
-.wa-record-heading { width: 21px; height: 4px; border-radius: 2px; background: var(--muted); margin-bottom: 8px; }
-.wa-record-line { width: 34px; height: 3px; border-radius: 2px; background: var(--line-strong); margin-top: 5px; }
-.wa-record-short { width: 25px; }
-.wa-record-edit { display: flex; align-items: center; gap: 4px; width: 42px; height: 13px; padding: 4px; border-radius: 3px; margin-top: 8px; background: var(--wa-accent-soft); }
-.wa-record-edit span { height: 3px; border-radius: 2px; }
-.wa-record-edit span:first-child { width: 10px; background: var(--line-strong); }
-.wa-record-edit span:last-child { width: 20px; background: var(--wa-accent); }
-/* Insert: the new row lands as a dashed slot at the bottom of the card. */
-.wa-record-newrow { display: flex; align-items: center; gap: 3px; width: 42px; height: 13px; margin-top: 8px; padding: 0 4px; border: 1px dashed color-mix(in srgb, var(--wa-accent) 52%, transparent); border-radius: 3px; background: var(--wa-accent-soft); }
-.wa-record-newrow svg { flex: 0 0 auto; color: var(--wa-accent); }
-.wa-record-newrow span { flex: 1 1 auto; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--wa-accent) 45%, transparent); }
-/* Delete: the matching row is struck through. */
-.wa-record-removed { position: relative; opacity: .55; }
-.wa-record-removed::after { content: ""; position: absolute; left: -1px; right: -1px; top: 50%; height: 1.4px; margin-top: -.7px; border-radius: 1px; background: var(--wa-accent); transform: rotate(-7deg); }
-.wa-record-badge { display: grid; place-items: center; position: absolute; width: 26px; height: 26px; right: 0; bottom: 0; border: 1px solid #6195fe; border-radius: 7px; color: #fff; background: linear-gradient(145deg, #2e75ff, #1458e5 72%); box-shadow: var(--soft-shadow); animation: wa-badge-drift 5.5s ease-in-out infinite; }
-.wa-record-badge svg { display: block; }
-.wa-record-badge-delete { border-color: #ff9aa2; background: linear-gradient(145deg, #f2566a, #c31b2e 72%); }
-:root.dark .wa-record-badge-delete { border-color: #ff8b95; background: linear-gradient(145deg, #ff5b6c, #c01f31 72%); }
+.wa-illustration {
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  margin: 0 auto 2px;
+  flex: 0 0 auto;
+}
+.wa-illustration img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 2px 4px rgb(27 52 86 / 8%))
+    drop-shadow(0 12px 20px rgb(27 52 86 / 14%));
+  animation: wa-art-float 5.2s ease-in-out infinite;
+}
+:root.dark .wa-illustration img {
+  filter:
+    drop-shadow(0 3px 6px rgb(0 0 0 / 26%))
+    drop-shadow(0 14px 24px rgb(0 0 0 / 44%));
+}
+.write-approval-window.is-delete .wa-illustration img {
+  filter:
+    drop-shadow(0 2px 4px rgb(150 28 42 / 8%))
+    drop-shadow(0 12px 20px rgb(150 28 42 / 14%));
+}
+:root.dark .write-approval-window.is-delete .wa-illustration img {
+  filter:
+    drop-shadow(0 3px 6px rgb(0 0 0 / 30%))
+    drop-shadow(0 14px 24px rgb(0 0 0 / 46%));
+}
 .wa-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--wa-workspace); }
 .wa-heading { padding: 18px 20px 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }
 .wa-heading h1 { margin: 0; font-size: 19px; line-height: 1.4; font-weight: 600; letter-spacing: -.4px; }
@@ -138,25 +149,13 @@
    reject by accident. The region is not in the tab order, so no ring is needed. */
 .wa-body:focus { outline: none; }
 /* The plugin approval shares the native shell but has its own compact body. */
-.is-plugin-approval .wa-context { padding-top: 24px; }
+.is-plugin-approval .wa-context { padding-top: 18px; }
 .is-plugin-approval .wa-heading { padding-left: 20px; }
 .is-plugin-approval .wa-heading h1 { line-height: 28px; }
 .is-plugin-approval .wa-body { overflow: hidden; }
 .is-plugin-approval .wa-identity-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .plugin-approval-version { margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-approval-illustration { display: block; width: 88px; height: 88px; margin: 0 auto 6px; flex: 0 0 auto; }
-.plugin-art-halo-lit { stop-color: color-mix(in srgb, var(--wa-accent) 21%, var(--wa-surface)); stop-opacity: .58; }
-.plugin-art-halo-fade { stop-color: var(--wa-accent); stop-opacity: .09; }
-.plugin-art-glass-lit { stop-color: color-mix(in srgb, var(--wa-surface) 83%, #fff); stop-opacity: .94; }
-.plugin-art-glass-soft { stop-color: var(--wa-accent-soft); stop-opacity: .8; }
-.plugin-art-glass-tint { stop-color: color-mix(in srgb, var(--wa-accent) 39%, var(--wa-accent-soft)); stop-opacity: .47; }
-.plugin-art-shape { stroke: var(--wa-accent); stroke-width: 1.5; filter: drop-shadow(0 2px 2px color-mix(in srgb, var(--wa-accent) 24%, transparent)); }
-.plugin-art-reflection { fill: none; stroke: #fff; stroke-width: 1; opacity: .7; }
-:root.dark .plugin-art-glass-lit { stop-color: color-mix(in srgb, var(--wa-surface) 60%, #9dbfff); }
-:root.dark .plugin-art-reflection { opacity: .37; }
-.plugin-art-wire, .plugin-art-line, .plugin-art-detail { fill: none; stroke: var(--wa-accent); stroke-width: 1.6; }
-.plugin-art-wire { opacity: .68; }
-.plugin-art-detail { opacity: .45; }
+.plugin-approval-illustration { width: 104px; height: 104px; margin: 0 auto; }
 .plugin-approval-request { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 4px; margin: 0 0 12px; }
 .plugin-approval-request strong, .plugin-approval-agent strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-approval-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-bottom: 16px; color: var(--muted); font-size: 12px; }
@@ -238,6 +237,6 @@
 .write-approval-window button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
 .write-approval-window button:focus-visible, .wa-details summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .wa-result { color: var(--muted); font-size: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
-@keyframes wa-badge-drift { 0%, 100% { transform: translateY(0) rotate(5deg); } 50% { transform: translateY(-2px) rotate(0deg); } }
-@media (prefers-reduced-motion: reduce) { .wa-record-badge { animation: none; } .wa-chevron { transition: none; } }
-@media (max-height: 390px) { .wa-context { gap: 10px; padding: 12px; } .wa-illustration { height: 60px; transform: scale(.75); transform-origin: top center; } .wa-heading { padding: 10px 16px; } .wa-footer { padding: 8px 16px; } }
+@keyframes wa-art-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .wa-illustration img { animation: none; } .wa-chevron { transition: none; } }
+@media (max-height: 390px) { .wa-context { gap: 10px; padding: 12px; } .wa-illustration { width: 92px; height: 92px; } .plugin-approval-illustration { width: 104px; height: 104px; } .wa-heading { padding: 10px 16px; } .wa-footer { padding: 8px 16px; } }

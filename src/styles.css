@@ -3703,17 +3703,27 @@ pre {
 .access-browser, .access-inspector { min-height: 0; padding: 0; overflow: hidden; }
 .access-browser { display: flex; flex-direction: column; }
 .access-token-list { flex: 1; overflow: auto; }
-.access-list-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 18px 16px 24px; color: var(--muted); font-size: 12px; text-align: center; }
-.access-list-empty svg { display: block; width: 208px; max-width: 100%; height: auto; }
+.access-list-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 18px 16px 24px; color: var(--muted); font-size: 12px; text-align: center; }
+.access-list-empty img {
+  display: block;
+  width: 132px;
+  height: 132px;
+  max-width: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 2px 4px rgb(27 52 86 / 9%))
+    drop-shadow(0 12px 20px rgb(27 52 86 / 15%));
+}
 .access-list-empty p { margin: 0; }
 :root.dark .access-list-empty {
-  --access-art-glass-top: #527187;
-  --access-art-glass-mid: #70c6f2;
-  --access-art-glass-opacity: .32;
-  --access-art-glass-tail-opacity: .18;
-  --access-art-rim: #a4d8f7;
-  --access-art-detail: #fff;
   color: color-mix(in srgb, var(--ink) 45%, var(--muted));
+}
+:root.dark .access-list-empty img {
+  filter:
+    drop-shadow(0 3px 6px rgb(0 0 0 / 26%))
+    drop-shadow(0 14px 24px rgb(0 0 0 / 44%));
 }
 .access-token-row { position: relative; width: 100%; min-height: 65px; display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 10px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); color: inherit; background: transparent; text-align: left; }
 .access-token-row::before { content: ""; position: absolute; left: 0; width: 2px; height: 30px; border-radius: 0 2px 2px 0; background: var(--blue); opacity: 0; transform: scaleY(.4); transition: opacity 160ms ease, transform 160ms ease; }
