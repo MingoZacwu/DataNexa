@@ -3935,7 +3935,8 @@ input:where([type="checkbox"], [type="radio"]):focus,
 .workspace > .about-bottom-aurora {
   --about-bottom-aurora-height: 34%;
   --about-bottom-aurora-strength: 20%;
-  --about-bottom-aurora-period: 32s;
+  --about-bottom-aurora-period: 24s;
+  --about-bottom-aurora-radius: 19% 50%;
   --about-bottom-aurora-enter: 700ms;
   --about-bottom-aurora-exit: 500ms;
   --about-bottom-aurora-enter-delay: 80ms;
@@ -3949,15 +3950,15 @@ input:where([type="checkbox"], [type="radio"]):focus,
   opacity: 0;
   visibility: hidden;
   background-image:
-    radial-gradient(closest-side, color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--blue) var(--about-bottom-aurora-strength), transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--about-bottom-aurora-pink) var(--about-bottom-aurora-strength), transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent);
-  background-repeat: no-repeat;
-  background-size: 46% 172%;
-  background-position: -43% -13%, -10% -19%, 31% -7%, 63% -20%, 108% -9%, 140% -17%;
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--blue) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--about-bottom-aurora-pink) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--cyan) var(--about-bottom-aurora-strength), transparent), transparent),
+    radial-gradient(var(--about-bottom-aurora-radius), color-mix(in srgb, var(--violet) var(--about-bottom-aurora-strength), transparent), transparent);
+  background-repeat: repeat-x;
+  background-size: 120% 172%;
+  background-position: 300% -13%, 200% -19%, 100% -7%, 0% -20%, -100% -9%, -200% -17%;
   mask-image: var(--about-bottom-aurora-falloff);
   -webkit-mask-image: var(--about-bottom-aurora-falloff);
 }
@@ -3990,7 +3991,8 @@ input:where([type="checkbox"], [type="radio"]):focus,
 }
 
 @keyframes about-bottom-aurora-travel {
-  to { background-position: -34% -20%, -2% -8%, 27% -16%, 74% -10%, 102% -18%, 151% -9%; }
+  from { background-position: 340% -13%, 242% -19%, 136% -7%, 45% -20%, -61% -9%, -159% -17%; }
+  to { background-position: 262% -20%, 156% -8%, 54% -16%, -43% -10%, -140% -18%, -242% -9%; }
 }
 
 /* About: keep the moving backdrop, glass cuts and Gelight strip in one sampling surface. */
