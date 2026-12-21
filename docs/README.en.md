@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/MingoZacwu/DataNexa/actions/workflows/compile.yml"><img src="https://github.com/MingoZacwu/DataNexa/actions/workflows/compile.yml/badge.svg" alt="Build Status"></a>
   <a href="https://github.com/MingoZacwu/DataNexa/releases"><img src="https://img.shields.io/github/v/release/MingoZacwu/DataNexa?display_name=tag" alt="Latest Release"></a>
-  <a href="../LICENSE"><img src="https://img.shields.io/github/license/MingoZacwu/DataNexa" alt="MIT License"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
 DataNexa is a local database MCP service. It provides AI agents with a unified, controlled, and auditable data access gateway, applying read-only policies before queries are executed and enforcing limits on returned rows, execution time, and connection count.
@@ -180,7 +180,7 @@ Special thanks to the [DBX](https://github.com/t8y2/dbx) project. While implemen
 
 ## License
 
-This project is open source under the [MIT License](../LICENSE). You may use, copy, modify, merge, publish, and distribute the project as permitted by the license, provided that you retain the original copyright notice and license text.
+This project is open source under the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE). Everyone except Anthropic, PBC — including its affiliates, personnel acting on its behalf, and its automated systems — may use, copy, modify, merge, publish, distribute, and sell the project as permitted by the license, provided that you retain the original copyright notice, the license text, and the exclusion in Section 2. Anthropic receives no rights to this project. To be clear, this license restricts Anthropic’s rights to this project’s source code and related materials; it does not affect your use of Claude, Claude Code, or any other AI agent as an MCP client connecting to DataNexa.
 
 ## Copyright
 
