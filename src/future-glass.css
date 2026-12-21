@@ -3152,7 +3152,17 @@ input:where([type="checkbox"], [type="radio"]):focus,
 
 /* Access control follows the database connection workbench geometry. */
 .access-workbench {
-  grid-template-columns: minmax(520px, 1.35fr) minmax(310px, 0.65fr);
+  --workbench-gap: 14px;
+  --browser-min: 520px;
+  --inspector-min: 310px;
+  --inspector-ratio: 0.325;
+  --inspector-target: clamp(
+    var(--inspector-min),
+    calc((100% - var(--workbench-gap)) * var(--inspector-ratio)),
+    calc(100% - var(--workbench-gap) - var(--browser-min))
+  );
+  display: flex;
+  gap: 0;
 }
 
 .access-browser,
@@ -3162,13 +3172,52 @@ input:where([type="checkbox"], [type="radio"]):focus,
   padding: 0;
 }
 
+.access-browser {
+  flex: 1 1 0%;
+}
+
+.access-inspector {
+  flex: 0 0 var(--inspector-target);
+  width: var(--inspector-target);
+  margin-left: var(--workbench-gap);
+  margin-right: 0;
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  transition:
+    margin-left 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1) 40ms,
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s;
+}
+
+.access-workbench.single-panel .access-inspector {
+  margin-left: 0;
+  margin-right: calc(-1 * var(--inspector-target));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(18px);
+  transition:
+    margin-left 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 320ms;
+}
+
 .access-prerequisite {
   width: 100%;
   max-width: none;
   min-height: 100%;
   margin: 0;
-  padding: 16px 16px var(--dock-clearance);
-  overflow: auto;
+  padding: 24px 20px;
+  animation: stage-in 240ms cubic-bezier(0.2, 0.72, 0.2, 1) both;
+}
+
+.access-token-rows {
+  animation: stage-in 220ms cubic-bezier(0.2, 0.72, 0.2, 1) both;
 }
 
 .access-token-list {
@@ -3324,13 +3373,17 @@ input:where([type="checkbox"], [type="radio"]):focus,
 
 @media (max-width: 1240px) {
   .access-workbench {
-    grid-template-columns: minmax(470px, 1.25fr) minmax(285px, 0.75fr);
+    --browser-min: 470px;
+    --inspector-min: 285px;
+    --inspector-ratio: 0.375;
   }
 }
 
 @media (max-width: 1080px) {
   .access-workbench {
-    grid-template-columns: minmax(0, 1.25fr) minmax(260px, .9fr);
+    --browser-min: 0px;
+    --inspector-min: 260px;
+    --inspector-ratio: 0.4186;
   }
 }
 
@@ -3372,6 +3425,10 @@ input:where([type="checkbox"], [type="radio"]):focus,
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .access-inspector {
+    transition: none !important;
   }
 
   .mcp-activity-ripple {
@@ -3934,7 +3991,7 @@ input:where([type="checkbox"], [type="radio"]):focus,
 /* Fill the workspace padding without entering the clipped settings stage. */
 .workspace > .about-bottom-aurora {
   --about-bottom-aurora-height: 34%;
-  --about-bottom-aurora-strength: 20%;
+  --about-bottom-aurora-strength: 12%;
   --about-bottom-aurora-period: 24s;
   --about-bottom-aurora-radius: 19% 50%;
   --about-bottom-aurora-enter: 700ms;
@@ -3963,7 +4020,7 @@ input:where([type="checkbox"], [type="radio"]):focus,
   -webkit-mask-image: var(--about-bottom-aurora-falloff);
 }
 
-:root.dark .about-bottom-aurora { --about-bottom-aurora-strength: 12%; }
+:root.dark .about-bottom-aurora { --about-bottom-aurora-strength: 15%; }
 
 .about-bottom-aurora.is-active {
   opacity: 1;

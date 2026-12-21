@@ -1,9 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import clsx from "clsx";
-import { Clipboard, Database, FileText, KeyRound, PenLine, Pencil, Plug, Power, RefreshCw, ShieldAlert, Trash2, Wrench, X } from "lucide-react";
+import { Clipboard, Database, FileText, KeyRound, PenLine, Pencil, Plug, Power, RefreshCw, Trash2, Wrench, X } from "lucide-react";
+import authRequiredArt from "../../../resources/states/auth-required.png";
 import { pluginMessages, usePluginGrants } from "./plugin-grants";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { I18nMessages, Locale } from "../../i18n";
 import { isWriteTool, WRITE_GROUP_TOOL, writeMessages, writeToolName } from "../../write-i18n";
 import type { AccessTokenInfo, ConnectionConfig, McpToolInfo, PluginGrant } from "../../types";
@@ -82,9 +83,14 @@ export function AccessControlView({
     if (succeeded) setDialog(null);
   };
 
+  const tokenAuthOff = subject === "tokens" && !requireToken;
+  const inspectorSubjectRef = useRef<"tokens" | "plugins">(subject);
+  if (!tokenAuthOff) inspectorSubjectRef.current = subject;
+  const inspectorSubject = tokenAuthOff ? inspectorSubjectRef.current : subject;
+
   return (
     <>
-      <section className="access-workbench capsule-dock-host">
+      <section className={clsx("access-workbench capsule-dock-host", tokenAuthOff && "single-panel")}>
         <AccessPanel kind="subjects" t={t} locale={locale} index={subject === "tokens" ? 0 : 1} onChange={(index) => {
           setSubject(index === 0 ? "tokens" : "plugins");
           if (index === 1) void plugins.refresh();
@@ -93,20 +99,31 @@ export function AccessControlView({
             ? <AccessHeading label={t.access.mcpTokens} count={String(tokens.length)} />
             : <AccessHeading label={pt.title} count={plugins.grants ? String(plugins.grants.length) : "—"} />}
           <div className="access-token-list page-scroll-list" hidden={subject !== "tokens"}>
-            {tokens.length === 0 ? <AccessListEmpty label={t.access.emptyList} /> : !requireToken ? <div className="empty-state">{t.access.authenticationRequired}</div> : tokens.map((token) => (
-              <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
-                <button type="button" className="access-token-select" onClick={() => onSelectedIdChange(token.id)}>
-                  <span className="token-glyph"><KeyRound size={17} /></span>
-                  <span className="access-token-copy"><span><strong>{token.name}</strong><StatusPill tone={token.enabled ? "green" : "slate"} label={token.enabled ? t.access.enabled : t.access.disabled} /></span><code>{shortId(token.id)} · {token.last_used_at ? new Date(token.last_used_at).toLocaleString() : t.access.neverUsed}</code></span>
-                </button>
-                <div className="row-actions">
-                  <IconTooltip label={token.enabled ? t.access.disable : t.access.enable}><button type="button" className={clsx("icon-button connection-toggle-button", !token.enabled && "off")} onClick={() => onToggle(token.id, !token.enabled)} disabled={busy}><Power size={16} /></button></IconTooltip>
-                  <IconTooltip label={t.access.rename}><button type="button" className="icon-button" onClick={() => { onSelectedIdChange(token.id); setName(token.name); setDialog("rename"); }} disabled={busy}><Pencil size={16} /></button></IconTooltip>
-                  <IconTooltip label={t.access.rotate}><button type="button" className="icon-button" onClick={() => { onSelectedIdChange(token.id); setDialog("rotate"); }} disabled={busy}><RefreshCw size={16} /></button></IconTooltip>
-                  <IconTooltip label={t.access.delete}><button type="button" className="icon-button danger" onClick={() => { onSelectedIdChange(token.id); setDialog("delete"); }} disabled={busy}><Trash2 size={16} /></button></IconTooltip>
-                </div>
+            {!requireToken ? (
+              <section className="access-prerequisite">
+                <img className="access-prerequisite-art" src={authRequiredArt} alt="" draggable={false} />
+                <h2>{t.access.authenticationRequired}</h2>
+                <p>{t.access.authenticationRequiredText}</p>
+                <button type="button" className="button primary" onClick={onEnableAuthentication} disabled={busy}><KeyRound size={16} />{t.access.enableAuthentication}</button>
+              </section>
+            ) : tokens.length === 0 ? <AccessListEmpty label={t.access.emptyList} /> : (
+              <div className="access-token-rows">
+                {tokens.map((token) => (
+                  <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
+                    <button type="button" className="access-token-select" onClick={() => onSelectedIdChange(token.id)}>
+                      <span className="token-glyph"><KeyRound size={17} /></span>
+                      <span className="access-token-copy"><span><strong>{token.name}</strong><StatusPill tone={token.enabled ? "green" : "slate"} label={token.enabled ? t.access.enabled : t.access.disabled} /></span><code>{shortId(token.id)} · {token.last_used_at ? new Date(token.last_used_at).toLocaleString() : t.access.neverUsed}</code></span>
+                    </button>
+                    <div className="row-actions">
+                      <IconTooltip label={token.enabled ? t.access.disable : t.access.enable}><button type="button" className={clsx("icon-button connection-toggle-button", !token.enabled && "off")} onClick={() => onToggle(token.id, !token.enabled)} disabled={busy}><Power size={16} /></button></IconTooltip>
+                      <IconTooltip label={t.access.rename}><button type="button" className="icon-button" onClick={() => { onSelectedIdChange(token.id); setName(token.name); setDialog("rename"); }} disabled={busy}><Pencil size={16} /></button></IconTooltip>
+                      <IconTooltip label={t.access.rotate}><button type="button" className="icon-button" onClick={() => { onSelectedIdChange(token.id); setDialog("rotate"); }} disabled={busy}><RefreshCw size={16} /></button></IconTooltip>
+                      <IconTooltip label={t.access.delete}><button type="button" className="icon-button danger" onClick={() => { onSelectedIdChange(token.id); setDialog("delete"); }} disabled={busy}><Trash2 size={16} /></button></IconTooltip>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
           <div className="access-token-list page-scroll-list" hidden={subject !== "plugins"}>
             {!plugins.grants && (plugins.loadFailed
@@ -131,15 +148,8 @@ export function AccessControlView({
           </div>
         </AccessPanel>
 
-        <AccessPanel kind="permissions" t={t} locale={locale} index={tab === "connections" ? 0 : 1} onChange={(index) => setTab(index === 0 ? "connections" : "tools")}>
-          {subject === "plugins" ? (selectedPlugin ? <PluginInspector key={selectedPlugin.id} tab={tab} grant={selectedPlugin} t={t} locale={locale} connections={connections} tools={tools} plugins={plugins} onPermissionError={onPluginPermissionError} /> : <div className="empty-state access-empty-inspector">{plugins.grants ? pt.emptyHelp : plugins.loadFailed ? pt.loadFailed : pt.loading}</div>) : !requireToken ? (
-            <section className="access-prerequisite">
-              <span className="access-prerequisite-icon"><ShieldAlert size={28} /></span>
-              <h2>{t.access.authenticationRequired}</h2>
-              <p>{t.access.authenticationRequiredText}</p>
-              <button type="button" className="button primary" onClick={onEnableAuthentication} disabled={busy}><KeyRound size={16} />{t.access.enableAuthentication}</button>
-            </section>
-          ) : selected ? (
+        <AccessPanel kind="permissions" t={t} locale={locale} collapsed={tokenAuthOff} index={tab === "connections" ? 0 : 1} onChange={(index) => setTab(index === 0 ? "connections" : "tools")}>
+          {inspectorSubject === "plugins" ? (selectedPlugin ? <PluginInspector key={selectedPlugin.id} tab={tab} grant={selectedPlugin} t={t} locale={locale} connections={connections} tools={tools} plugins={plugins} onPermissionError={onPluginPermissionError} /> : <div className="empty-state access-empty-inspector">{plugins.grants ? pt.emptyHelp : plugins.loadFailed ? pt.loadFailed : pt.loading}</div>) : selected ? (
             <>
               <div className="access-inspector-heading">
                 <div className="access-token-identity"><span className="token-glyph large"><KeyRound size={20} /></span><div><span><strong>{selected.name}</strong><StatusPill tone={selected.enabled ? "green" : "slate"} label={selected.enabled ? t.access.enabled : t.access.disabled} /></span><code>{shortId(selected.id)}</code></div></div>
@@ -190,10 +200,11 @@ export function AccessControlView({
   );
 }
 
-function AccessPanel({ kind, t, locale, index, onChange, children }: {
+function AccessPanel({ kind, t, locale, collapsed = false, index, onChange, children }: {
   kind: "subjects" | "permissions";
   t: I18nMessages;
   locale: Locale;
+  collapsed?: boolean;
   index: number;
   onChange: (index: number) => void;
   children: React.ReactNode;
@@ -202,11 +213,11 @@ function AccessPanel({ kind, t, locale, index, onChange, children }: {
   const Panel = subjects ? "div" : "aside";
   const panelId = `access-${kind}`;
   return (
-    <Panel className={clsx("panel", subjects ? "access-browser" : "access-inspector")}>
+    <Panel className={clsx("panel", subjects ? "access-browser" : "access-inspector")} aria-hidden={collapsed || undefined}>
       <div className="access-tab-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${index}`}>
         {children}
       </div>
-      <CapsuleDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} index={index} onChange={onChange}
+      <CapsuleDock panelId={panelId} label={subjects ? t.access.subjects : t.access.permissions} hidden={collapsed} index={index} onChange={onChange}
         scrollSelector=".page-scroll-list:not([hidden])"
         tabs={subjects ? [
           { icon: KeyRound, label: t.access.tokenTab, title: t.access.mcpTokens },

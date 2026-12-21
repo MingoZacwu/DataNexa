@@ -89,13 +89,14 @@ function createAccentPainter(dock: HTMLElement, capsule: HTMLElement) {
   };
 }
 
-export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelector }: {
+export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelector, hidden = false }: {
   panelId: string;
   label: string;
   tabs: readonly DockTab[];
   scrollSelector: string;
   index: number;
   onChange: (index: number) => void;
+  hidden?: boolean;
 }) {
   const dockRef = useRef<HTMLElement>(null);
   const sliderRef = useRef<HTMLSpanElement>(null);
@@ -106,6 +107,7 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
 
   useLayoutEffect(() => {
     const panel = document.getElementById(panelId)!;
+    const host = panel.parentElement;
     const dock = dockRef.current!;
     const stage = panel.closest(".view-stage");
     let frame = 0;
@@ -116,24 +118,33 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
       dock.style.setProperty("--panel-bottom", `${bounds.bottom}px`);
     }
 
-    // ResizeObserver does not report the stage's entrance transform.
-    function followEntrance() {
+    // ResizeObserver does not report the stage's entrance transform or host layout transitions.
+    function followMotion() {
+      frame = 0;
       positionDock();
-      if (stage?.getAnimations().some((animation) => animation.playState === "running")) {
-        frame = requestAnimationFrame(followEntrance);
+      const stageMoving = stage?.getAnimations().some((animation) => animation.playState === "running");
+      const hostMoving = host?.getAnimations().some((animation) => animation.playState === "running");
+      if (stageMoving || hostMoving) {
+        frame = requestAnimationFrame(followMotion);
       }
     }
 
-    followEntrance();
+    function scheduleFollow() {
+      if (!frame) frame = requestAnimationFrame(followMotion);
+    }
+
+    followMotion();
     const observer = new ResizeObserver(positionDock);
     observer.observe(panel);
+    host?.addEventListener("transitionrun", scheduleFollow);
     window.addEventListener("resize", positionDock);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      host?.removeEventListener("transitionrun", scheduleFollow);
       window.removeEventListener("resize", positionDock);
     };
-  }, [panelId]);
+  }, [panelId, hidden]);
 
   useLayoutEffect(() => {
     const dock = dockRef.current!;
@@ -276,6 +287,8 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
   // The panel anchors the dock, but its scroll and clipping boundaries must not contain the shadow.
   return createPortal(
     <nav ref={dockRef} className="capsule-dock" role="tablist" aria-label={label}
+      data-hidden={hidden ? "" : undefined}
+      aria-hidden={hidden || undefined}
       style={{ "--dock-count": tabs.length, "--rest": `${index * 100}%` } as CSSProperties}
       onPointerEnter={updateGlint}
       onPointerDown={startDrag}
@@ -301,7 +314,7 @@ export function CapsuleDock({ panelId, label, tabs, index, onChange, scrollSelec
       </span>
       {tabs.map(({ icon: Icon, label, title }, i) => (
         <button type="button" key={i} id={`${panelId}-tab-${i}`} role="tab" aria-label={title ?? label} aria-controls={panelId}
-          aria-selected={index === i} tabIndex={index === i ? 0 : -1}
+          aria-selected={index === i} tabIndex={!hidden && index === i ? 0 : -1}
           onClick={() => {
             if (drag.current || index === i) return;
             holdGlass(260);

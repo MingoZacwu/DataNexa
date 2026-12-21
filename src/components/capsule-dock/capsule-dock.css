@@ -31,7 +31,7 @@
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-  transition: transform .28s cubic-bezier(.24,.9,.32,1.12), box-shadow .26s;
+  transition: transform .28s cubic-bezier(.24,.9,.32,1.12), box-shadow .26s, opacity .22s ease, visibility 0s;
   box-shadow: 0 1px 2px rgb(var(--shade) / .12), 0 5px 11px -3px rgb(var(--shade) / .15),
               0 15px 27px -9px rgb(var(--shade) / .25), 0 0 0 .6px rgb(var(--shade) / .08);
 }
@@ -50,11 +50,19 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .capsule-dock:is([data-dragging], [data-floating], :has(button:active)) {
+  .capsule-dock:not([data-hidden]):is([data-dragging], [data-floating], :has(button:active)) {
     transform: translateY(-2px) scale(1.025);
     box-shadow: 0 2px 3px rgb(var(--shade) / .10), 0 8px 16px -4px rgb(var(--shade) / .18),
                 0 19px 32px -9px rgb(var(--shade) / .29), 0 0 0 .6px rgb(var(--shade) / .08);
   }
+}
+
+.capsule-dock[data-hidden] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(10px) scale(.95);
+  transition: transform .24s cubic-bezier(.4, 0, .2, 1), box-shadow .24s, opacity .16s ease, visibility 0s linear .24s;
 }
 
 .capsule-dock-glint,
