@@ -10,11 +10,27 @@ use crate::config::DbKind;
 use crate::db::kind_label;
 use crate::i18n::BackendText;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyTableRef {
+    pub schema: Option<String>,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyCheckResult {
     pub allowed: bool,
     pub reason: String,
     pub rewritten_sql: Option<String>,
+    #[serde(skip)]
+    pub reason_code: Option<&'static str>,
+    #[serde(skip)]
+    pub statement_kind: Option<&'static str>,
+    #[serde(skip)]
+    pub referenced_tables: Vec<PolicyTableRef>,
+    #[serde(skip)]
+    pub limit_injected: bool,
+    #[serde(skip)]
+    pub effective_max_rows: Option<u32>,
 }
 
 pub struct PolicyEngine;
@@ -93,9 +109,11 @@ impl PolicyEngine {
         let probe_rows = u64::from(max_rows) + 1;
         let requires_bounded_result =
             enforce_row_limit && matches!(statements[0], Statement::Query(_));
-        if requires_bounded_result {
-            rewrite_outer_limit(&mut statements[0], max_rows, probe_rows);
-        }
+        let limit_injected = if requires_bounded_result {
+            rewrite_outer_limit(&mut statements[0], max_rows, probe_rows)
+        } else {
+            false
+        };
 
         let rewritten_sql = statements[0].to_string();
         let reparsed = match Parser::parse_sql(sql_dialect, &rewritten_sql) {
@@ -136,15 +154,23 @@ impl PolicyEngine {
             );
         }
 
-        allowed_logged(kind, mode, requires_bounded_result, rewritten_sql, text)
+        allowed_logged(
+            kind,
+            mode,
+            limit_injected,
+            rewritten_sql,
+            &reparsed[0],
+            enforce_row_limit.then_some(max_rows),
+            text,
+        )
     }
 }
 
 fn check_jdbc(
     trimmed: &str,
-    _max_rows: u32,
+    max_rows: u32,
     text: &BackendText,
-    _enforce_row_limit: bool,
+    enforce_row_limit: bool,
     mode: &str,
 ) -> PolicyCheckResult {
     let kind = DbKind::Jdbc;
@@ -167,7 +193,15 @@ fn check_jdbc(
                     violation.reason(text),
                 );
             }
-            allowed_logged(&kind, mode, false, trimmed.to_string(), text)
+            allowed_logged(
+                &kind,
+                mode,
+                false,
+                trimmed.to_string(),
+                &statements[0],
+                enforce_row_limit.then_some(max_rows.max(1)),
+                text,
+            )
         }
         Err(_) => deny_logged(
             PolicyDenial::ParseError,
@@ -461,14 +495,15 @@ fn is_side_effect_function(kind: &DbKind, name: &str) -> bool {
     }
 }
 
-fn rewrite_outer_limit(statement: &mut Statement, max_rows: u32, probe_rows: u64) {
+fn rewrite_outer_limit(statement: &mut Statement, max_rows: u32, probe_rows: u64) -> bool {
     let query = match statement {
         Statement::Query(query) => query.as_mut(),
-        _ => return,
+        _ => return false,
     };
 
+    let mut changed = false;
     if let Some(limit_clause) = &mut query.limit_clause {
-        tighten_limit_clause(limit_clause, max_rows, probe_rows);
+        changed |= tighten_limit_clause(limit_clause, max_rows, probe_rows);
     }
     if let Some(fetch) = &mut query.fetch {
         let safe_quantity = fetch
@@ -480,6 +515,7 @@ fn rewrite_outer_limit(statement: &mut Statement, max_rows: u32, probe_rows: u64
             fetch.quantity = Some(row_count_expr(probe_rows));
             fetch.percent = false;
             fetch.with_ties = false;
+            changed = true;
         }
     }
     if query.limit_clause.is_none() && query.fetch.is_none() {
@@ -488,10 +524,12 @@ fn rewrite_outer_limit(statement: &mut Statement, max_rows: u32, probe_rows: u64
             offset: None,
             limit_by: Vec::new(),
         });
+        changed = true;
     }
+    changed
 }
 
-fn tighten_limit_clause(limit_clause: &mut LimitClause, max_rows: u32, probe_rows: u64) {
+fn tighten_limit_clause(limit_clause: &mut LimitClause, max_rows: u32, probe_rows: u64) -> bool {
     let max_rows = u64::from(max_rows);
     match limit_clause {
         LimitClause::LimitOffset { limit, .. } => {
@@ -501,12 +539,16 @@ fn tighten_limit_clause(limit_clause: &mut LimitClause, max_rows: u32, probe_row
                 .is_some_and(|quantity| quantity <= max_rows);
             if !safe {
                 *limit = Some(row_count_expr(probe_rows));
+                return true;
             }
+            false
         }
         LimitClause::OffsetCommaLimit { limit, .. } => {
             if constant_row_count(limit).is_none_or(|quantity| quantity > max_rows) {
                 *limit = row_count_expr(probe_rows);
+                return true;
             }
+            false
         }
     }
 }
@@ -557,12 +599,124 @@ fn has_bounded_outer_limit(statement: &Statement, probe_rows: u64) -> bool {
     limit_is_bounded || fetch_is_bounded
 }
 
-fn deny(reason: impl Into<String>) -> PolicyCheckResult {
-    PolicyCheckResult {
-        allowed: false,
-        reason: reason.into(),
-        rewritten_sql: None,
+fn statement_kind_of(statement: &Statement) -> &'static str {
+    match statement {
+        Statement::Explain { .. } => "explain",
+        Statement::Query(query) => {
+            if query.with.is_some() {
+                "cte_select"
+            } else {
+                match query.body.as_ref() {
+                    SetExpr::Select(_) | SetExpr::Query(_) => "select",
+                    SetExpr::SetOperation { .. } => "set_operation",
+                    SetExpr::Values(_) => "values",
+                    SetExpr::Table(_) => "table",
+                    _ => "select",
+                }
+            }
+        }
+        _ => "other",
     }
+}
+
+fn collect_referenced_tables(statement: &Statement) -> Vec<PolicyTableRef> {
+    const MAX_TABLES: usize = 64;
+
+    struct TableCollector {
+        cte_scopes: Vec<Vec<String>>,
+        tables: Vec<PolicyTableRef>,
+    }
+
+    impl TableCollector {
+        fn is_cte(&self, name: &str) -> bool {
+            self.cte_scopes
+                .iter()
+                .rev()
+                .any(|scope| scope.iter().any(|cte| cte.eq_ignore_ascii_case(name)))
+        }
+
+        fn push_object_name(&mut self, object: &ObjectName) {
+            if self.tables.len() >= MAX_TABLES {
+                return;
+            }
+            let Some(name) = object.0.last().and_then(|part| part.as_ident()) else {
+                return;
+            };
+            let schema = object
+                .0
+                .len()
+                .checked_sub(2)
+                .and_then(|index| object.0.get(index))
+                .and_then(|part| part.as_ident())
+                .map(|ident| ident.value.clone());
+            if schema.is_none() && self.is_cte(&name.value) {
+                return;
+            }
+            let candidate = PolicyTableRef {
+                schema,
+                name: name.value.clone(),
+            };
+            if !self.tables.contains(&candidate) {
+                self.tables.push(candidate);
+            }
+        }
+    }
+
+    impl Visitor for TableCollector {
+        type Break = ();
+
+        fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
+            let ctes = query
+                .with
+                .as_ref()
+                .map(|with| {
+                    with.cte_tables
+                        .iter()
+                        .map(|cte| cte.alias.name.value.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            self.cte_scopes.push(ctes);
+            if let SetExpr::Table(table) = query.body.as_ref() {
+                if let Some(table_name) = &table.table_name {
+                    if self.tables.len() < MAX_TABLES
+                        && !(table.schema_name.is_none() && self.is_cte(table_name))
+                    {
+                        let candidate = PolicyTableRef {
+                            schema: table.schema_name.clone(),
+                            name: table_name.clone(),
+                        };
+                        if !self.tables.contains(&candidate) {
+                            self.tables.push(candidate);
+                        }
+                    }
+                }
+            }
+            ControlFlow::Continue(())
+        }
+
+        fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
+            self.cte_scopes.pop();
+            ControlFlow::Continue(())
+        }
+
+        fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<Self::Break> {
+            if let TableFactor::Table {
+                name, args: None, ..
+            } = factor
+            {
+                self.push_object_name(name);
+            }
+            ControlFlow::Continue(())
+        }
+    }
+
+    let mut collector = TableCollector {
+        cte_scopes: Vec::new(),
+        tables: Vec::new(),
+    };
+    let _ = statement.visit(&mut collector);
+    collector.tables
 }
 
 /// Records which rule family rejected the statement, then builds the denial.
@@ -582,7 +736,16 @@ fn deny_logged(
             denial.as_str()
         ),
     );
-    deny(reason)
+    PolicyCheckResult {
+        allowed: false,
+        reason: reason.into(),
+        rewritten_sql: None,
+        reason_code: Some(denial.as_str()),
+        statement_kind: None,
+        referenced_tables: Vec::new(),
+        limit_injected: false,
+        effective_max_rows: None,
+    }
 }
 
 fn allowed_logged(
@@ -590,6 +753,8 @@ fn allowed_logged(
     mode: &str,
     limit_applied: bool,
     rewritten_sql: String,
+    statement: &Statement,
+    effective_max_rows: Option<u32>,
     text: &BackendText,
 ) -> PolicyCheckResult {
     crate::debug_log::info(
@@ -605,6 +770,11 @@ fn allowed_logged(
         allowed: true,
         reason: text.policy_allowed().to_string(),
         rewritten_sql: Some(rewritten_sql),
+        reason_code: None,
+        statement_kind: Some(statement_kind_of(statement)),
+        referenced_tables: collect_referenced_tables(statement),
+        limit_injected: limit_applied,
+        effective_max_rows,
     }
 }
 

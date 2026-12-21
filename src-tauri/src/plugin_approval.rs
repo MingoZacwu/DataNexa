@@ -141,7 +141,7 @@ pub(crate) fn get_plugin_approval(
 pub(crate) async fn ready_plugin_approval(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     crate::write_approval::validate_caller(&window, WINDOW_LABEL)?;
     let id = bound_id(window.app_handle());
     if id.is_none()
@@ -152,7 +152,6 @@ pub(crate) async fn ready_plugin_approval(
     {
         return Err("No pending plugin approval.".into());
     }
-    let material = crate::apply_system_material(&window, None).unwrap_or(false);
     window
         .show()
         .map_err(|_| "Unable to show plugin approval.".to_string())?;
@@ -160,7 +159,7 @@ pub(crate) async fn ready_plugin_approval(
     window
         .set_focus()
         .map_err(|_| "Unable to focus plugin approval.".to_string())?;
-    Ok(material)
+    Ok(())
 }
 
 #[tauri::command]

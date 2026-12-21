@@ -32,9 +32,10 @@ async fn evaluate_inner(app: Arc<AppState>, token_id: String) -> anyhow::Result<
             config.settings.audit_retention_days,
         )
     };
-    // The breaker only applies when bearer authentication is active; without
-    // it requests carry no token identity at all.
-    if !breaker_enabled || !require_token {
+    let is_plugin = token_id.starts_with("plugin:");
+    // The breaker only applies when bearer authentication is active for MCP
+    // tokens; plugin grants are always authenticated.
+    if !breaker_enabled || (!is_plugin && !require_token) {
         return Ok(());
     }
     let cutoff = (Utc::now() - chrono::Duration::minutes(window_minutes as i64)).timestamp_millis();
@@ -55,18 +56,27 @@ async fn evaluate_inner(app: Arc<AppState>, token_id: String) -> anyhow::Result<
         .invalidate_token(&token_id)
         .await
         .map_err(|error| anyhow::anyhow!(error.message))?;
-    // Only the request that performs the enabled -> disabled transition
+    // Only the request that performs the active -> paused/disabled transition
     // records the breaker audit event; concurrent requests are skipped.
-    if !app.access.disable_if_enabled(&token_id).await? {
+    let tripped = if is_plugin {
+        app.plugin_access
+            .pause_if_active(&token_id)
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+    } else {
+        app.access.disable_if_enabled(&token_id).await?
+    };
+    if !tripped {
         return Ok(());
     }
     drop(transaction);
     let started = Instant::now();
-    let reason = backend_text(&language).circuit_breaker_reason(window_minutes, threshold, count);
+    let reason =
+        backend_text(&language).circuit_breaker_reason(is_plugin, window_minutes, threshold, count);
     crate::debug_log::warn(
         "circuit_breaker",
         format_args!(
-            "circuit breaker tripped: token disabled (denials={count}, window={window_minutes}m, threshold={threshold})"
+            "circuit breaker tripped: {} disabled (denials={count}, window={window_minutes}m, threshold={threshold})",
+            if is_plugin { "plugin grant" } else { "token" }
         ),
     );
     let audit_id = app

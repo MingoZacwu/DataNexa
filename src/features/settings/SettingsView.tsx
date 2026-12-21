@@ -766,7 +766,7 @@ export function SettingsView({
                     label={t.settings.circuitBreakerToggle}
                     tooltip={t.settings.circuitBreakerToggleHint}
                     checked={settingsDraft.auto_circuit_breaker}
-                    disabled={busy || !bearerAuthEnabled}
+                    disabled={busy}
                     onCheckedChange={(checked) => {
                       const next = { ...settingsDraft, auto_circuit_breaker: checked };
                       settingsDraftDirty.current = true;
@@ -778,7 +778,7 @@ export function SettingsView({
                 <Field label={t.settings.circuitBreakerWindow}>
                   <select
                     value={String(settingsDraft.auto_circuit_breaker_window_minutes)}
-                    disabled={busy || !bearerAuthEnabled || !settingsDraft.auto_circuit_breaker}
+                    disabled={busy || !settingsDraft.auto_circuit_breaker}
                     onChange={(event) => {
                       const next = { ...settingsDraft, auto_circuit_breaker_window_minutes: Number(event.target.value) };
                       settingsDraftDirty.current = true;
@@ -794,7 +794,7 @@ export function SettingsView({
                 <Field label={t.settings.circuitBreakerThreshold}>
                   <select
                     value={String(settingsDraft.auto_circuit_breaker_threshold)}
-                    disabled={busy || !bearerAuthEnabled || !settingsDraft.auto_circuit_breaker}
+                    disabled={busy || !settingsDraft.auto_circuit_breaker}
                     onChange={(event) => {
                       const next = { ...settingsDraft, auto_circuit_breaker_threshold: Number(event.target.value) };
                       settingsDraftDirty.current = true;

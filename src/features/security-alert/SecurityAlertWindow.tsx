@@ -27,6 +27,7 @@ const ALERT_COPY = {
     sqlFoot: "只读保护已拦截",
     viewLog: "查看日志",
     breakerTitle: "DataNexa 已自动熔断此令牌",
+    pluginBreakerTitle: "DataNexa 已自动熔断此插件",
     breakerStatPrefix: "{minutes} 分钟内触发 ",
     breakerStatSuffix: " 次拦截",
     disabledBadge: "已停用",
@@ -41,6 +42,7 @@ const ALERT_COPY = {
     sqlFoot: "Blocked by read-only policy",
     viewLog: "View log",
     breakerTitle: "DataNexa tripped circuit breaker",
+    pluginBreakerTitle: "DataNexa tripped plugin circuit breaker",
     breakerStatPrefix: "{minutes}m window · ",
     breakerStatSuffix: " denials",
     disabledBadge: "Disabled",
@@ -288,6 +290,7 @@ export function SecurityAlertWindow({ previewMode }: { previewMode: "sql" | "bre
   if (!alert) return null;
 
   const isBreaker = alert.kind === "circuit_breaker";
+  const isPluginBreaker = isBreaker && Boolean(alert.token_id?.startsWith("plugin:"));
   const actorLabel = alert.actor_name?.trim() || copy.unknownAgent;
 
   return (
@@ -303,7 +306,7 @@ export function SecurityAlertWindow({ previewMode }: { previewMode: "sql" | "bre
         </div>
         <div className="gt-head-text">
           <div className="gt-title-row">
-            <span className="gt-title">{isBreaker ? copy.breakerTitle : copy.sqlTitle}</span>
+            <span className="gt-title">{isBreaker ? (isPluginBreaker ? copy.pluginBreakerTitle : copy.breakerTitle) : copy.sqlTitle}</span>
             {!isBreaker && alert.count > 1 && <span className="gt-count">×{alert.count}</span>}
           </div>
           <div className="gt-origin">

@@ -237,6 +237,10 @@ async fn resolve_actor_name(app: &Arc<AppState>, actor: &AuditActor) -> Option<S
 }
 
 async fn resolve_token_name(app: &Arc<AppState>, token_id: &str) -> Option<String> {
+    if token_id.starts_with("plugin:") {
+        let grant = app.plugin_access.get(token_id)?;
+        return Some(format!("{} / {}", grant.agent_name, grant.plugin_name));
+    }
     let tokens = app.access.list().await.ok()?;
     tokens.into_iter().find(|t| t.id == token_id).map(|t| t.name)
 }

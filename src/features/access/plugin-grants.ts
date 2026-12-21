@@ -29,6 +29,8 @@ function applyGrantEdit(grants: PluginGrant[] | null, { id, update }: GrantEdit)
     switch (update.action) {
       case "rename":
         return { ...grant, plugin_name: update.name.trim() };
+      case "set_enabled":
+        return { ...grant, status: update.enabled ? "active" as const : "paused" as const };
       case "set_connection":
         return { ...grant, denied_connections: setMembers(grant.denied_connections, [update.connection_id], !update.allowed) };
       case "set_tool": {

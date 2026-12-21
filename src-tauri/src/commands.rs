@@ -765,6 +765,7 @@ pub async fn save_write_configuration(
         ));
     }
     drop(_guard);
+    state.plugin_access.emit_catalog_changed();
     crate::debug_log::info(
         "write_config",
         format_args!(
@@ -1323,6 +1324,7 @@ async fn apply_connection_import(
         ));
     }
     drop(_transaction);
+    state.plugin_access.emit_catalog_changed();
 
     Ok(ImportConnectionsResult {
         snapshot: snapshot(state).await.map_err(to_client_error)?,
@@ -1613,6 +1615,7 @@ pub async fn upsert_connection(
             })?;
         }
     }
+    state.plugin_access.emit_catalog_changed();
     debug_log::info(
         "connection",
         format_args!(
@@ -1683,6 +1686,7 @@ pub async fn delete_connection(
         })?;
     }
     drop(_transaction);
+    state.plugin_access.emit_catalog_changed();
     debug_log::info(
         "connection",
         format_args!(
@@ -2387,6 +2391,8 @@ async fn commit_config<T>(
     let result = update(&mut candidate)?;
     candidate.normalize_and_validate()?;
     persist_config_candidate(&state.store, &state.config, candidate).await?;
+    drop(_transaction);
+    state.plugin_access.emit_catalog_changed();
     Ok(result)
 }
 
@@ -2422,6 +2428,8 @@ async fn commit_config_invalidating<T>(
         connection_ids,
     )
     .await?;
+    drop(_transaction);
+    state.plugin_access.emit_catalog_changed();
     Ok(result)
 }
 

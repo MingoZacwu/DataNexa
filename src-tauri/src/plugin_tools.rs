@@ -5,10 +5,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     audit::{AuditActor, AuditStatus},
+    commands::database_error_summary,
     config::{ConnectionConfig, DbKind},
-    db::QueryResult,
+    db::{CatalogResult, DescribedTable, QueryResult},
+    i18n::backend_text,
     mcp::{call_read_tool_audited, ReadToolOutput},
     plugin_access::PluginGrant,
+    policy::PolicyCheckResult,
     state::AppState,
     tool_execution::{acquire_execution_permits, ExecutionFailure},
     write::{valid_idempotency_key, WriteError, WriteRequest},
@@ -42,6 +45,8 @@ const TOOLS: [(&str, &str); 10] = [
 pub(crate) struct ToolError {
     pub status: u16,
     pub code: &'static str,
+    pub detail: Option<String>,
+    pub database_code: Option<String>,
     pub outcome_unknown: bool,
 }
 
@@ -49,6 +54,23 @@ fn error(status: u16, code: &'static str) -> ToolError {
     ToolError {
         status,
         code,
+        detail: None,
+        database_code: None,
+        outcome_unknown: false,
+    }
+}
+
+fn error_with_detail(
+    status: u16,
+    code: &'static str,
+    detail: Option<String>,
+    database_code: Option<String>,
+) -> ToolError {
+    ToolError {
+        status,
+        code,
+        detail,
+        database_code,
         outcome_unknown: false,
     }
 }
@@ -65,6 +87,14 @@ fn actor(grant: &PluginGrant) -> AuditActor {
 
 fn visible(connection: &ConnectionConfig, grant: &PluginGrant) -> bool {
     connection.enabled && !grant.denied_connections.contains(&connection.id)
+}
+
+fn tool_allowed_for_grant(config: &crate::config::AppConfig, grant: &PluginGrant, tool: &str) -> bool {
+    !grant.denied_tools.iter().any(|denied| denied == tool)
+        && config
+            .tools
+            .iter()
+            .any(|entry| entry.name == tool && entry.enabled)
 }
 
 fn operations(connection: &ConnectionConfig, grant: &PluginGrant) -> Vec<&'static str> {
@@ -104,11 +134,7 @@ pub(crate) async fn discover(app: &Arc<AppState>, grant: &PluginGrant) -> Vec<&'
     TOOLS
         .into_iter()
         .filter_map(|(tool, _)| {
-            (!grant.denied_tools.iter().any(|denied| denied == tool)
-                && config
-                    .tools
-                    .iter()
-                    .any(|entry| entry.name == tool && entry.enabled)
+            (tool_allowed_for_grant(&config, grant, tool)
                 && (matches!(tool, LIST | POLICY | STATUS)
                     || config.connections.iter().any(|connection| {
                         visible(connection, grant) && supports(tool, connection, grant)
@@ -116,6 +142,25 @@ pub(crate) async fn discover(app: &Arc<AppState>, grant: &PluginGrant) -> Vec<&'
             .then_some(tool)
         })
         .collect()
+}
+
+fn validate_active_grant(app: &Arc<AppState>, grant: &PluginGrant) -> Result<(), ToolError> {
+    if !grant.id.starts_with("plugin:") {
+        return Err(error(401, "invalid_credential"));
+    }
+    let Some(current) = app.plugin_access.get(&grant.id) else {
+        return Err(error(401, "invalid_credential"));
+    };
+    if current.status == "paused" && current.expires_at > chrono::Utc::now() {
+        return Err(error(403, "grant_paused"));
+    }
+    if !current.is_active() || current.revision != grant.revision {
+        return Err(error(401, "invalid_credential"));
+    }
+    if app.is_emergency_disabled() {
+        return Err(error(503, "emergency"));
+    }
+    Ok(())
 }
 
 pub(crate) async fn execute(
@@ -126,29 +171,14 @@ pub(crate) async fn execute(
     cancellation: CancellationToken,
     generation: CancellationToken,
 ) -> Result<(u16, Value), ToolError> {
-    if !grant.id.starts_with("plugin:")
-        || !app
-            .plugin_access
-            .get(&grant.id)
-            .is_some_and(|current| current.is_active() && current.revision == grant.revision)
-    {
-        return Err(error(401, "invalid_credential"));
-    }
+    validate_active_grant(app, grant)?;
     if !TOOLS.iter().any(|(name, _)| *name == tool) {
         return Err(error(404, "not_found"));
     }
-    if app.is_emergency_disabled() {
-        return Err(error(503, "emergency"));
-    }
     let connection_id = args.get("connection_id").and_then(Value::as_str);
-    let (connection, retention_days) = {
+    let (connection, retention_days, redact_errors) = {
         let config = app.config.read().await;
-        if grant.denied_tools.iter().any(|denied| denied == tool)
-            || !config
-                .tools
-                .iter()
-                .any(|entry| entry.name == tool && entry.enabled)
-        {
+        if !tool_allowed_for_grant(&config, grant, tool) {
             return Err(error(403, "permission_denied"));
         }
         // An owned receipt remains discoverable even after the connection is hidden or deleted.
@@ -166,7 +196,11 @@ pub(crate) async fn execute(
         } else {
             None
         };
-        (connection, config.settings.audit_retention_days)
+        (
+            connection,
+            config.settings.audit_retention_days,
+            config.settings.audit_redact_sql_literals,
+        )
     };
     if cancellation.is_cancelled() {
         return Err(error(504, "operation_timeout"));
@@ -228,6 +262,9 @@ pub(crate) async fn execute(
                     )
                     .await
                     .map_err(|_| error(503, "audit_unavailable"))?;
+                if failure.status == 403 {
+                    crate::circuit_breaker::evaluate(app.clone(), grant.id.clone()).await;
+                }
             }
         }
         return result;
@@ -240,11 +277,11 @@ pub(crate) async fn execute(
             _ => error(429, "capacity_exceeded"),
         })?,
     };
+    let started = std::time::Instant::now();
     let data = if tool == TARGETS {
         let connection = connection
             .as_ref()
             .ok_or_else(|| error(400, "invalid_request"))?;
-        let started = std::time::Instant::now();
         let result = tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(error(504, "operation_timeout")),
@@ -264,7 +301,7 @@ pub(crate) async fn execute(
                 Some(connection.id.clone()),
                 Some(connection.name.clone()),
                 tool,
-                status,
+                status.clone(),
                 result
                     .as_ref()
                     .err()
@@ -276,6 +313,9 @@ pub(crate) async fn execute(
             )
             .await
             .map_err(|_| error(503, "audit_unavailable"))?;
+        if matches!(status, AuditStatus::Denied) {
+            crate::circuit_breaker::evaluate(app.clone(), grant.id.clone()).await;
+        }
         result?
     } else {
         let outcome = call_read_tool_audited(
@@ -285,26 +325,311 @@ pub(crate) async fn execute(
             cancellation.clone(),
         )
         .await
-        .map_err(|failure| {
-            if failure
-                .to_string()
-                .starts_with("audit storage unavailable:")
-            {
-                error(503, "audit_unavailable")
-            } else if cancellation.is_cancelled()
-                || failure
-                    .chain()
-                    .any(|source| source.is::<tokio::time::error::Elapsed>())
-            {
-                error(504, "operation_timeout")
-            } else {
-                error(422, "operation_failed")
-            }
-        })?;
+        .map_err(|failure| map_read_failure(tool, started, failure, &cancellation, redact_errors))?;
         project_read(app, grant, outcome.output).await?
     };
     drop(permits);
     Ok((200, data))
+}
+
+pub(crate) async fn execute_batch_describe(
+    app: &Arc<AppState>,
+    grant: &PluginGrant,
+    connection_id: &str,
+    targets: Vec<(Option<String>, String)>,
+    cancellation: CancellationToken,
+) -> Result<(u16, Value), ToolError> {
+    validate_active_grant(app, grant)?;
+    let (connection, retention_days, redact_errors) = {
+        let config = app.config.read().await;
+        if !tool_allowed_for_grant(&config, grant, DESCRIBE) {
+            return Err(error(403, "permission_denied"));
+        }
+        let connection = config
+            .connections
+            .iter()
+            .find(|c| c.id == connection_id && visible(c, grant))
+            .cloned()
+            .ok_or_else(|| error(404, "not_found"))?;
+        (
+            connection,
+            config.settings.audit_retention_days,
+            config.settings.audit_redact_sql_literals,
+        )
+    };
+    if !app.audit.is_ready().await {
+        return Err(error(503, "audit_unavailable"));
+    }
+    let permits = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(error(504, "operation_timeout")),
+        result = acquire_execution_permits(app, Some(connection_id)) => result.map_err(|failure| match failure {
+            ExecutionFailure::GlobalClosed | ExecutionFailure::ConnectionClosed => error(503, "unavailable"),
+            _ => error(429, "capacity_exceeded"),
+        })?,
+    };
+    let started = std::time::Instant::now();
+    let text = backend_text("en");
+    let query_result: anyhow::Result<Vec<DescribedTable>> = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(anyhow::anyhow!("MCP request cancelled; database session closed")),
+        result = async {
+            if connection.kind == DbKind::Jdbc {
+                app.jdbc.describe_tables_batch(&connection, &app.vault, &targets).await
+            } else {
+                app.db.describe_tables_batch(&connection, &app.vault, &targets, &text).await
+            }
+        } => result,
+    };
+    drop(permits);
+    record_metadata_audit(
+        app,
+        grant,
+        &connection,
+        DESCRIBE,
+        started,
+        &query_result,
+        retention_days,
+        redact_errors,
+    )
+    .await?;
+    let described = query_result
+        .map_err(|failure| map_read_failure(DESCRIBE, started, failure, &cancellation, redact_errors))?;
+    let items: Vec<Value> = described
+        .into_iter()
+        .map(|entry| {
+            let mut item = json!({
+                "table": entry.table,
+                "status": entry.status,
+                "columns": entry.columns.into_iter().map(|c| json!({
+                    "name": c.name,
+                    "data_type": c.data_type,
+                    "nullable": c.nullable,
+                    "primary_key": c.primary_key,
+                })).collect::<Vec<_>>(),
+            });
+            if let Some(schema) = entry.schema {
+                item["schema"] = json!(schema);
+            }
+            item
+        })
+        .collect();
+    Ok((200, json!({"tables": items})))
+}
+
+pub(crate) async fn execute_catalog(
+    app: &Arc<AppState>,
+    grant: &PluginGrant,
+    connection_id: &str,
+    query: Option<String>,
+    include_columns: bool,
+    limit: usize,
+    cancellation: CancellationToken,
+) -> Result<(u16, Value), ToolError> {
+    validate_active_grant(app, grant)?;
+    let (connection, retention_days, redact_errors) = {
+        let config = app.config.read().await;
+        if !tool_allowed_for_grant(&config, grant, SCHEMA)
+            || (include_columns && !tool_allowed_for_grant(&config, grant, DESCRIBE))
+        {
+            return Err(error(403, "permission_denied"));
+        }
+        let connection = config
+            .connections
+            .iter()
+            .find(|c| c.id == connection_id && visible(c, grant))
+            .cloned()
+            .ok_or_else(|| error(404, "not_found"))?;
+        (
+            connection,
+            config.settings.audit_retention_days,
+            config.settings.audit_redact_sql_literals,
+        )
+    };
+    if !app.audit.is_ready().await {
+        return Err(error(503, "audit_unavailable"));
+    }
+    let permits = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(error(504, "operation_timeout")),
+        result = acquire_execution_permits(app, Some(connection_id)) => result.map_err(|failure| match failure {
+            ExecutionFailure::GlobalClosed | ExecutionFailure::ConnectionClosed => error(503, "unavailable"),
+            _ => error(429, "capacity_exceeded"),
+        })?,
+    };
+    let started = std::time::Instant::now();
+    let text = backend_text("en");
+    let query_result: anyhow::Result<CatalogResult> = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(anyhow::anyhow!("MCP request cancelled; database session closed")),
+        result = async {
+            if connection.kind == DbKind::Jdbc {
+                app.jdbc.search_catalog(&connection, &app.vault, query.as_deref(), include_columns, limit).await
+            } else {
+                app.db.search_catalog(&connection, &app.vault, query.as_deref(), include_columns, limit, &text).await
+            }
+        } => result,
+    };
+    drop(permits);
+    let audited_tool = if include_columns { DESCRIBE } else { SCHEMA };
+    record_metadata_audit(
+        app,
+        grant,
+        &connection,
+        audited_tool,
+        started,
+        &query_result,
+        retention_days,
+        redact_errors,
+    )
+    .await?;
+    let catalog = query_result.map_err(|failure| {
+        map_read_failure(audited_tool, started, failure, &cancellation, redact_errors)
+    })?;
+    let tables: Vec<Value> = catalog
+        .tables
+        .into_iter()
+        .map(|table| {
+            let mut item = json!({
+                "name": table.name,
+                "table_type": table.table_type,
+            });
+            if let Some(schema) = table.schema {
+                item["schema"] = json!(schema);
+            }
+            if let Some(columns) = table.columns {
+                item["columns"] = json!(columns
+                    .into_iter()
+                    .map(|c| json!({
+                        "name": c.name,
+                        "data_type": c.data_type,
+                        "nullable": c.nullable,
+                        "primary_key": c.primary_key,
+                    }))
+                    .collect::<Vec<_>>());
+            }
+            item
+        })
+        .collect();
+    Ok((200, json!({"tables": tables, "truncated": catalog.truncated})))
+}
+
+async fn record_metadata_audit<T>(
+    app: &Arc<AppState>,
+    grant: &PluginGrant,
+    connection: &ConnectionConfig,
+    tool: &str,
+    started: std::time::Instant,
+    result: &anyhow::Result<T>,
+    retention_days: u32,
+    redact_errors: bool,
+) -> Result<(), ToolError> {
+    let (status, error_text) = match result {
+        Ok(_) => (AuditStatus::Allowed, None),
+        Err(err)
+            if err
+                .chain()
+                .any(|source| source.is::<tokio::time::error::Elapsed>()) =>
+        {
+            (
+                AuditStatus::Timeout,
+                Some(database_error_summary(err, redact_errors)),
+            )
+        }
+        Err(err) => (
+            AuditStatus::Error,
+            Some(database_error_summary(err, redact_errors)),
+        ),
+    };
+    app.audit
+        .record_with_actor(
+            actor(grant),
+            Some(connection.id.clone()),
+            Some(connection.name.clone()),
+            tool,
+            status,
+            error_text,
+            Some(started.elapsed().as_millis().try_into().unwrap_or(u64::MAX)),
+            None,
+            None,
+            retention_days,
+        )
+        .await
+        .map_err(|_| error(503, "audit_unavailable"))
+}
+
+fn extract_database_code(error: &anyhow::Error) -> Option<String> {
+    for source in error.chain() {
+        if let Some(sqlx::Error::Database(database)) = source.downcast_ref::<sqlx::Error>() {
+            if let Some(code) = database.code().filter(|code| {
+                !code.is_empty()
+                    && code.len() <= 16
+                    && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }) {
+                return Some(code.into_owned());
+            }
+        }
+        if let Some(jdbc) = source.downcast_ref::<crate::jdbc::SidecarError>() {
+            let code = match jdbc.code.as_str() {
+                "authentication_failed" => "authentication_failed",
+                "connection_lost" => "connection_lost",
+                "jdbc_error" => "jdbc_error",
+                "table_not_found" => "table_not_found",
+                "ambiguous_table" => "ambiguous_table",
+                _ => "sidecar_error",
+            };
+            return Some(code.to_string());
+        }
+    }
+    None
+}
+
+fn map_read_failure(
+    tool: &str,
+    started: std::time::Instant,
+    failure: anyhow::Error,
+    cancellation: &CancellationToken,
+    redact_errors: bool,
+) -> ToolError {
+    if failure
+        .to_string()
+        .starts_with("audit storage unavailable:")
+    {
+        return error(503, "audit_unavailable");
+    }
+    if cancellation.is_cancelled()
+        || failure
+            .chain()
+            .any(|source| source.is::<tokio::time::error::Elapsed>())
+    {
+        return error(504, "operation_timeout");
+    }
+    for source in failure.chain() {
+        if let Some(missing) = source.downcast_ref::<crate::db::TableNotFoundError>() {
+            return error_with_detail(404, "not_found", Some(missing.to_string()), None);
+        }
+        if let Some(jdbc) = source.downcast_ref::<crate::jdbc::SidecarError>() {
+            if jdbc.code == "table_not_found" {
+                return error_with_detail(
+                    404,
+                    "not_found",
+                    Some("Requested table was not found.".into()),
+                    Some("table_not_found".into()),
+                );
+            }
+        }
+    }
+    crate::debug_log::error(
+        "plugin_tool",
+        format_args!(
+            "tool call failed (tool={tool}, elapsed={}ms, error={})",
+            started.elapsed().as_millis(),
+            database_error_summary(&failure, true)
+        ),
+    );
+    let summary = database_error_summary(&failure, redact_errors);
+    let db_code = extract_database_code(&failure);
+    error_with_detail(422, "operation_failed", Some(summary), db_code)
 }
 
 async fn project_read(
@@ -315,17 +640,38 @@ async fn project_read(
     Ok(match output {
         ReadToolOutput::Connections(connections) => {
             let config = app.config.read().await;
-            let connections = connections.into_iter().filter_map(|entry| {
-                let connection = config.connections.iter().find(|c| c.id == entry.id && visible(c, grant))?;
-                let capabilities: Vec<_> = TOOLS.into_iter().filter_map(|(tool, capability)| {
-                    (config.tools.iter().any(|entry| entry.name == tool && entry.enabled)
-                        && !grant.denied_tools.iter().any(|denied| denied == tool)
-                        && supports(tool, connection, grant)).then_some(capability)
-                }).collect();
-                Some(json!({"id": entry.id, "name": entry.name, "type": entry.kind,
-                    "max_rows": entry.max_rows, "query_timeout_ms": entry.query_timeout_ms,
-                    "max_result_bytes": entry.max_result_bytes, "effective_capabilities": capabilities}))
-            }).collect::<Vec<_>>();
+            let connections = connections
+                .into_iter()
+                .filter_map(|entry| {
+                    let connection = config
+                        .connections
+                        .iter()
+                        .find(|c| c.id == entry.id && visible(c, grant))?;
+                    let mut capabilities: Vec<&'static str> = TOOLS
+                        .into_iter()
+                        .filter_map(|(tool, capability)| {
+                            (tool_allowed_for_grant(&config, grant, tool)
+                                && supports(tool, connection, grant))
+                            .then_some(capability)
+                        })
+                        .collect();
+                    if capabilities.contains(&"schema.read") {
+                        capabilities.push("catalog.search");
+                    }
+                    if capabilities.contains(&"tables.describe") {
+                        capabilities.push("tables.batch_describe");
+                    }
+                    Some(json!({
+                        "id": entry.id,
+                        "name": entry.name,
+                        "type": entry.kind,
+                        "max_rows": entry.max_rows,
+                        "query_timeout_ms": entry.query_timeout_ms,
+                        "max_result_bytes": entry.max_result_bytes,
+                        "effective_capabilities": capabilities
+                    }))
+                })
+                .collect::<Vec<_>>();
             json!({"connections": connections})
         }
         ReadToolOutput::Schema(tables) => json!({"schema": tables.into_iter().map(|table| {
@@ -341,15 +687,63 @@ async fn project_read(
         ReadToolOutput::SampleRows(result) => query_result(result),
         ReadToolOutput::ReadonlySql(policy, result)
         | ReadToolOutput::ExplainSql(policy, result) => {
-            json!({"policy": policy_result(policy.allowed), "result": result.map(query_result)})
+            json!({"policy": policy_result(&policy), "result": result.map(query_result)})
         }
-        ReadToolOutput::PolicyCheck(policy) => json!({"policy": policy_result(policy.allowed)}),
+        ReadToolOutput::PolicyCheck(policy) => json!({"policy": policy_result(&policy)}),
         ReadToolOutput::Unsupported { .. } => return Err(error(422, "unsupported_capability")),
     })
 }
 
-fn policy_result(allowed: bool) -> Value {
-    json!({"allowed": allowed, "reason": if allowed { "Read-only policy permits this query." } else { "Read-only policy rejected this query." }})
+fn policy_result(policy: &PolicyCheckResult) -> Value {
+    let reason = if policy.allowed {
+        "Read-only policy permits this query."
+    } else {
+        match policy.reason_code {
+            Some("empty_statement") => "SQL statement must not be empty.",
+            Some("parse_error") => "SQL statement could not be parsed safely.",
+            Some("multiple_statements") => "Only a single SQL statement is permitted.",
+            Some("destructive") => {
+                "Locking clauses, write clauses, SELECT INTO, and EXPLAIN ANALYZE are not permitted."
+            }
+            Some("side_effect") => {
+                "Functions with side effects or external I/O are not permitted."
+            }
+            Some("select_only") => "Only read-only SELECT or EXPLAIN queries are permitted.",
+            Some("unbounded_after_rewrite") => {
+                "Query outer row limit could not be statically bounded."
+            }
+            _ => "Read-only policy rejected this query.",
+        }
+    };
+    let mut data = json!({
+        "allowed": policy.allowed,
+        "reason": reason,
+    });
+    if let Some(code) = policy.reason_code {
+        data["reason_code"] = json!(code);
+    }
+    if policy.allowed {
+        if let Some(kind) = policy.statement_kind {
+            data["statement_kind"] = json!(kind);
+        }
+        let tables: Vec<Value> = policy
+            .referenced_tables
+            .iter()
+            .map(|table| {
+                let mut item = json!({"name": table.name});
+                if let Some(schema) = &table.schema {
+                    item["schema"] = json!(schema);
+                }
+                item
+            })
+            .collect();
+        data["referenced_tables"] = json!(tables);
+        data["limit_injected"] = json!(policy.limit_injected);
+        if let Some(max_rows) = policy.effective_max_rows {
+            data["effective_max_rows"] = json!(max_rows);
+        }
+    }
+    data
 }
 
 fn query_result(result: QueryResult) -> Value {
@@ -477,12 +871,94 @@ async fn receipt_lookup(
     Ok(receipt(status))
 }
 
-fn receipt(status: WriteStatus) -> Value {
+fn receipt_next_action(status: WriteOperationStatus) -> Value {
     use WriteOperationStatus::*;
-    let mut data = json!({"request_id": status.request_id, "connection_id": status.connection_id,
-        "operation": status.operation.as_str(), "schema": status.schema, "table": status.table,
-        "status": status.status, "created_at": status.created_at, "updated_at": status.updated_at,
-        "expires_at": status.expires_at, "revision": status.revision, "outcome_unknown": status.status == Unknown });
+    let (kind, wait_ms, poll_after_ms, message) = match status {
+        Pending => (
+            "await_user_approval",
+            Some(5000_u64),
+            Some(2000_u64),
+            "Ask the user to approve this write in DataNexa, then poll the receipt or subscribe to /v1/events.",
+        ),
+        Executing | Committing => (
+            "wait",
+            Some(5000_u64),
+            Some(2000_u64),
+            "Do not resubmit. Poll the receipt or wait on /v1/events until the status is terminal.",
+        ),
+        Committed => (
+            "proceed",
+            None,
+            None,
+            "The write committed. Continue with the next step.",
+        ),
+        RolledBack => (
+            "revise",
+            None,
+            None,
+            "The transaction rolled back. Inspect error_message; a new attempt requires a new idempotency_key.",
+        ),
+        Rejected => (
+            "stop",
+            None,
+            None,
+            "The user rejected this write. Do not reuse this idempotency_key.",
+        ),
+        Expired => (
+            "stop",
+            None,
+            None,
+            "The approval window expired. Do not reuse this idempotency_key.",
+        ),
+        Cancelled => (
+            "stop",
+            None,
+            None,
+            "The request was cancelled. Do not reuse this idempotency_key.",
+        ),
+        Failed => (
+            "inspect_error",
+            None,
+            None,
+            "Inspect error_code and error_message; retry with a new idempotency_key only if safe.",
+        ),
+        Unknown => (
+            "manual_reconcile",
+            None,
+            None,
+            "Verify the database outcome manually; do not retry automatically.",
+        ),
+    };
+    let mut action = json!({
+        "type": kind,
+        "message": message,
+    });
+    if let Some(wait) = wait_ms {
+        action["wait_ms"] = json!(wait);
+    }
+    if let Some(poll) = poll_after_ms {
+        action["poll_after_ms"] = json!(poll);
+    }
+    action
+}
+
+pub(crate) fn receipt(status: WriteStatus) -> Value {
+    use WriteOperationStatus::*;
+    let action = receipt_next_action(status.status);
+    let mut data = json!({
+        "request_id": status.request_id,
+        "connection_id": status.connection_id,
+        "operation": status.operation.as_str(),
+        "schema": status.schema,
+        "table": status.table,
+        "status": status.status,
+        "created_at": status.created_at,
+        "updated_at": status.updated_at,
+        "expires_at": status.expires_at,
+        "revision": status.revision,
+        "outcome_unknown": status.status == Unknown,
+        "next_action": action,
+    });
     if let Some(rows) = status.affected_rows {
         data["affected_rows"] = json!(rows);
     }
@@ -531,9 +1007,12 @@ fn write_error(failure: WriteError) -> ToolError {
         "unsupported_engine" => (422, "unsupported_capability"),
         _ => (422, "invalid_write"),
     };
+    let detail = (!failure.message.is_empty()).then_some(failure.message);
     ToolError {
         status,
         code,
+        detail,
+        database_code: None,
         outcome_unknown: failure.outcome_unknown,
     }
 }

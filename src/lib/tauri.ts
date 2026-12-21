@@ -403,6 +403,10 @@ function updateMockPluginGrant(id: string, update: PluginGrantUpdate) {
       next.plugin_name = update.name.trim();
       if (!next.plugin_name || [...next.plugin_name].length > 80 || /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(next.plugin_name)) throw new Error("invalid_request");
       break;
+    case "set_enabled":
+      if (grant.status === "expired" || grant.status === "awaiting_activation") throw new Error("permission_denied");
+      next.status = update.enabled ? "active" : "paused";
+      break;
     case "set_connection":
       next.denied_connections = setMembers(grant.denied_connections, [update.connection_id], !update.allowed);
       break;
@@ -663,6 +667,7 @@ export const api = {
   decideWriteApproval: (requestId: string, revision: number, approve: boolean) =>
     command<WriteStatus>("decide_write_approval", { requestId, revision, approve }),
   readyWriteApproval: () => command<void>("ready_write_approval"),
+  readyPluginApproval: () => command<void>("ready_plugin_approval"),
   closeWriteApproval: () => command<void>("close_write_approval"),
   dragWriteApproval: () => command<void>("drag_write_approval"),
   jdbcStatus: () => command<JdbcStatus>("get_jdbc_status", undefined, mockJdbcStatus),

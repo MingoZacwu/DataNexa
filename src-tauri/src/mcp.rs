@@ -2148,7 +2148,7 @@ pub(crate) async fn call_read_tool_audited(
     // configuration barrier, so do not retain its read guard while evaluating.
     drop(_config_transaction);
     let redact_errors = app.config.read().await.settings.audit_redact_sql_literals;
-    let breaker_token_id = (actor.source == "token")
+    let breaker_token_id = matches!(actor.source, "token" | "plugin_api")
         .then(|| actor.token_id.clone())
         .flatten();
     if let Err(error) = &result {

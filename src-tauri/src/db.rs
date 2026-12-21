@@ -16,7 +16,8 @@ use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgRow, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{
-    Column, Database, Executor, MySqlPool, PgPool, Row, SqlitePool, Statement, TypeInfo, ValueRef,
+    Column, Database, Executor, MySqlPool, PgPool, QueryBuilder, Row, SqlitePool, Statement,
+    TypeInfo, ValueRef,
 };
 use tokio::sync::{Mutex, RwLock};
 use tokio::time::{error::Elapsed, timeout};
@@ -40,6 +41,31 @@ pub struct ColumnInfo {
     pub data_type: String,
     pub nullable: bool,
     pub primary_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DescribedTable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub table: String,
+    pub status: &'static str,
+    pub columns: Vec<ColumnInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogTable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub name: String,
+    pub table_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<ColumnInfo>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogResult {
+    pub tables: Vec<CatalogTable>,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -408,6 +434,385 @@ impl DatabaseManager {
             )));
         }
         Ok(columns)
+    }
+
+    pub async fn describe_tables_batch(
+        &self,
+        config: &ConnectionConfig,
+        vault: &CredentialVault,
+        targets: &[(Option<String>, String)],
+        text: &BackendText,
+    ) -> anyhow::Result<Vec<DescribedTable>> {
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        for (schema, table) in targets {
+            validate_identifier(table)?;
+            if let Some(schema) = schema.as_deref() {
+                validate_identifier(schema)?;
+            }
+        }
+
+        match self.pool(config, vault, text).await? {
+            ManagedPool::Sqlite(pool) => {
+                timeout(query_timeout(config), async {
+                    let mut out = Vec::with_capacity(targets.len());
+                    for (schema, table) in targets {
+                        let sql = format!(
+                            "PRAGMA table_info({})",
+                            quote_identifier(&config.kind, table)?
+                        );
+                        let rows = collect_metadata_rows(sqlx::query(&sql).fetch(&pool)).await?;
+                        let columns: Vec<ColumnInfo> = rows
+                            .iter()
+                            .map(|row| ColumnInfo {
+                                name: row.try_get::<String, _>("name").unwrap_or_default(),
+                                data_type: row.try_get::<String, _>("type").unwrap_or_default(),
+                                nullable: row.try_get::<i64, _>("notnull").unwrap_or(0) == 0,
+                                primary_key: row.try_get::<i64, _>("pk").unwrap_or(0) > 0,
+                            })
+                            .collect();
+                        out.push(DescribedTable {
+                            schema: schema.clone(),
+                            table: table.clone(),
+                            status: if columns.is_empty() {
+                                "not_found"
+                            } else {
+                                "ok"
+                            },
+                            columns,
+                        });
+                    }
+                    Ok::<_, anyhow::Error>(out)
+                })
+                .await?
+            }
+            ManagedPool::Mysql(pool) => {
+                let resolved: Vec<(String, String)> = targets
+                    .iter()
+                    .map(|(schema, table)| {
+                        (
+                            schema.as_deref().unwrap_or(&config.database).to_string(),
+                            table.clone(),
+                        )
+                    })
+                    .collect();
+                let mut builder = QueryBuilder::new(
+                    "SELECT CAST(TABLE_SCHEMA AS CHAR) AS TABLE_SCHEMA, CAST(TABLE_NAME AS CHAR) AS TABLE_NAME, CAST(COLUMN_NAME AS CHAR) AS COLUMN_NAME, CAST(DATA_TYPE AS CHAR) AS DATA_TYPE, CAST(IS_NULLABLE AS CHAR) AS IS_NULLABLE, CAST(COLUMN_KEY AS CHAR) AS COLUMN_KEY FROM information_schema.COLUMNS WHERE ",
+                );
+                for (index, (schema, table)) in resolved.iter().enumerate() {
+                    if index > 0 {
+                        builder.push(" OR ");
+                    }
+                    builder
+                        .push("(TABLE_SCHEMA = ")
+                        .push_bind(schema)
+                        .push(" AND TABLE_NAME = ")
+                        .push_bind(table)
+                        .push(")");
+                }
+                builder.push(" ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION");
+                let rows = timeout(
+                    query_timeout(config),
+                    collect_metadata_rows(builder.build().fetch(&pool)),
+                )
+                .await??;
+                let mut grouped: HashMap<(String, String), Vec<ColumnInfo>> = HashMap::new();
+                for row in &rows {
+                    let key = (
+                        row.try_get::<String, _>("TABLE_SCHEMA").unwrap_or_default(),
+                        row.try_get::<String, _>("TABLE_NAME").unwrap_or_default(),
+                    );
+                    grouped.entry(key).or_default().push(ColumnInfo {
+                        name: row.try_get::<String, _>("COLUMN_NAME").unwrap_or_default(),
+                        data_type: row.try_get::<String, _>("DATA_TYPE").unwrap_or_default(),
+                        nullable: row.try_get::<String, _>("IS_NULLABLE").unwrap_or_default()
+                            == "YES",
+                        primary_key: row.try_get::<String, _>("COLUMN_KEY").unwrap_or_default()
+                            == "PRI",
+                    });
+                }
+                Ok(targets
+                    .iter()
+                    .zip(resolved.into_iter())
+                    .map(|((_, table), (eff_schema, eff_table))| {
+                        let columns = grouped
+                            .get(&(eff_schema.clone(), eff_table))
+                            .cloned()
+                            .unwrap_or_default();
+                        DescribedTable {
+                            schema: Some(eff_schema),
+                            table: table.clone(),
+                            status: if columns.is_empty() {
+                                "not_found"
+                            } else {
+                                "ok"
+                            },
+                            columns,
+                        }
+                    })
+                    .collect())
+            }
+            ManagedPool::Postgres(pool) => {
+                let resolved: Vec<(String, String)> = targets
+                    .iter()
+                    .map(|(schema, table)| {
+                        (
+                            schema.as_deref().unwrap_or("public").to_string(),
+                            table.clone(),
+                        )
+                    })
+                    .collect();
+                let mut builder = QueryBuilder::new(
+                    "SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.is_nullable,
+                        EXISTS (
+                            SELECT 1
+                            FROM information_schema.table_constraints tc
+                            JOIN information_schema.key_column_usage kcu
+                              ON kcu.constraint_schema = tc.constraint_schema
+                             AND kcu.constraint_name = tc.constraint_name
+                            WHERE tc.constraint_type = 'PRIMARY KEY'
+                              AND kcu.table_schema = c.table_schema
+                              AND kcu.table_name = c.table_name
+                              AND kcu.column_name = c.column_name
+                        ) AS primary_key
+                     FROM information_schema.columns c WHERE ",
+                );
+                for (index, (schema, table)) in resolved.iter().enumerate() {
+                    if index > 0 {
+                        builder.push(" OR ");
+                    }
+                    builder
+                        .push("(c.table_schema = ")
+                        .push_bind(schema)
+                        .push(" AND c.table_name = ")
+                        .push_bind(table)
+                        .push(")");
+                }
+                builder.push(" ORDER BY c.table_schema, c.table_name, c.ordinal_position");
+                let rows = timeout(
+                    query_timeout(config),
+                    collect_metadata_rows(builder.build().fetch(&pool)),
+                )
+                .await??;
+                let mut grouped: HashMap<(String, String), Vec<ColumnInfo>> = HashMap::new();
+                for row in &rows {
+                    let key = (
+                        row.try_get::<String, _>("table_schema").unwrap_or_default(),
+                        row.try_get::<String, _>("table_name").unwrap_or_default(),
+                    );
+                    grouped.entry(key).or_default().push(ColumnInfo {
+                        name: row.try_get::<String, _>("column_name").unwrap_or_default(),
+                        data_type: row.try_get::<String, _>("data_type").unwrap_or_default(),
+                        nullable: row.try_get::<String, _>("is_nullable").unwrap_or_default()
+                            == "YES",
+                        primary_key: row.try_get::<bool, _>("primary_key").unwrap_or(false),
+                    });
+                }
+                Ok(targets
+                    .iter()
+                    .zip(resolved.into_iter())
+                    .map(|((_, table), (eff_schema, eff_table))| {
+                        let columns = grouped
+                            .get(&(eff_schema.clone(), eff_table))
+                            .cloned()
+                            .unwrap_or_default();
+                        DescribedTable {
+                            schema: Some(eff_schema),
+                            table: table.clone(),
+                            status: if columns.is_empty() {
+                                "not_found"
+                            } else {
+                                "ok"
+                            },
+                            columns,
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    pub async fn search_catalog(
+        &self,
+        config: &ConnectionConfig,
+        vault: &CredentialVault,
+        query: Option<&str>,
+        include_columns: bool,
+        limit: usize,
+        text: &BackendText,
+    ) -> anyhow::Result<CatalogResult> {
+        let tables = self.list_schema(config, vault, text).await?;
+        let needle = query
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_lowercase);
+
+        if !include_columns {
+            let mut matched = Vec::new();
+            let mut truncated = false;
+            for table in tables {
+                if let Some(q) = &needle {
+                    let table_hit = table.name.to_lowercase().contains(q)
+                        || table
+                            .schema
+                            .as_deref()
+                            .is_some_and(|s| s.to_lowercase().contains(q));
+                    if !table_hit {
+                        continue;
+                    }
+                }
+                if matched.len() >= limit {
+                    truncated = true;
+                    break;
+                }
+                matched.push(CatalogTable {
+                    schema: table.schema,
+                    name: table.name,
+                    table_type: table.table_type,
+                    columns: None,
+                });
+            }
+            return Ok(CatalogResult {
+                tables: matched,
+                truncated,
+            });
+        }
+
+        let mut columns_by_table: HashMap<(Option<String>, String), Vec<ColumnInfo>> =
+            HashMap::new();
+        match self.pool(config, vault, text).await? {
+            ManagedPool::Sqlite(pool) => {
+                const SQLITE_SCAN_CAP: usize = 500;
+                timeout(query_timeout(config), async {
+                    for table in tables.iter().take(SQLITE_SCAN_CAP) {
+                        if validate_identifier(&table.name).is_err() {
+                            continue;
+                        }
+                        let sql = format!(
+                            "PRAGMA table_info({})",
+                            quote_identifier(&config.kind, &table.name)?
+                        );
+                        let rows = collect_metadata_rows(sqlx::query(&sql).fetch(&pool)).await?;
+                        let cols = rows
+                            .iter()
+                            .map(|row| ColumnInfo {
+                                name: row.try_get::<String, _>("name").unwrap_or_default(),
+                                data_type: row.try_get::<String, _>("type").unwrap_or_default(),
+                                nullable: row.try_get::<i64, _>("notnull").unwrap_or(0) == 0,
+                                primary_key: row.try_get::<i64, _>("pk").unwrap_or(0) > 0,
+                            })
+                            .collect();
+                        columns_by_table.insert((None, table.name.clone()), cols);
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await??;
+            }
+            ManagedPool::Mysql(pool) => {
+                let rows = timeout(
+                    query_timeout(config),
+                    collect_metadata_rows(
+                        sqlx::query(
+                            "SELECT CAST(TABLE_SCHEMA AS CHAR) AS TABLE_SCHEMA, CAST(TABLE_NAME AS CHAR) AS TABLE_NAME, CAST(COLUMN_NAME AS CHAR) AS COLUMN_NAME, CAST(DATA_TYPE AS CHAR) AS DATA_TYPE, CAST(IS_NULLABLE AS CHAR) AS IS_NULLABLE, CAST(COLUMN_KEY AS CHAR) AS COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION",
+                        )
+                        .fetch(&pool),
+                    ),
+                )
+                .await??;
+                for row in &rows {
+                    let schema = row.try_get::<String, _>("TABLE_SCHEMA").ok();
+                    let table = row.try_get::<String, _>("TABLE_NAME").unwrap_or_default();
+                    columns_by_table
+                        .entry((schema, table))
+                        .or_default()
+                        .push(ColumnInfo {
+                            name: row.try_get::<String, _>("COLUMN_NAME").unwrap_or_default(),
+                            data_type: row.try_get::<String, _>("DATA_TYPE").unwrap_or_default(),
+                            nullable: row.try_get::<String, _>("IS_NULLABLE").unwrap_or_default()
+                                == "YES",
+                            primary_key: row.try_get::<String, _>("COLUMN_KEY").unwrap_or_default()
+                                == "PRI",
+                        });
+                }
+            }
+            ManagedPool::Postgres(pool) => {
+                let rows = timeout(
+                    query_timeout(config),
+                    collect_metadata_rows(
+                        sqlx::query(
+                            "SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.is_nullable, (pk.column_name IS NOT NULL) AS primary_key
+                             FROM information_schema.columns c
+                             LEFT JOIN (
+                                 SELECT DISTINCT kcu.table_schema, kcu.table_name, kcu.column_name
+                                 FROM information_schema.table_constraints tc
+                                 JOIN information_schema.key_column_usage kcu
+                                   ON kcu.constraint_schema = tc.constraint_schema
+                                  AND kcu.constraint_name = tc.constraint_name
+                                  AND kcu.table_schema = tc.table_schema
+                                  AND kcu.table_name = tc.table_name
+                                 WHERE tc.constraint_type = 'PRIMARY KEY'
+                                   AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+                             ) pk
+                               ON pk.table_schema = c.table_schema
+                              AND pk.table_name = c.table_name
+                              AND pk.column_name = c.column_name
+                             WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema')
+                             ORDER BY c.table_schema, c.table_name, c.ordinal_position",
+                        )
+                        .fetch(&pool),
+                    ),
+                )
+                .await??;
+                for row in &rows {
+                    let schema = row.try_get::<String, _>("table_schema").ok();
+                    let table = row.try_get::<String, _>("table_name").unwrap_or_default();
+                    columns_by_table
+                        .entry((schema, table))
+                        .or_default()
+                        .push(ColumnInfo {
+                            name: row.try_get::<String, _>("column_name").unwrap_or_default(),
+                            data_type: row.try_get::<String, _>("data_type").unwrap_or_default(),
+                            nullable: row.try_get::<String, _>("is_nullable").unwrap_or_default()
+                                == "YES",
+                            primary_key: row.try_get::<bool, _>("primary_key").unwrap_or(false),
+                        });
+                }
+            }
+        }
+
+        let mut matched = Vec::new();
+        let mut truncated = false;
+        for table in tables {
+            let cols = columns_by_table
+                .remove(&(table.schema.clone(), table.name.clone()))
+                .unwrap_or_default();
+            if let Some(q) = &needle {
+                let table_hit = table.name.to_lowercase().contains(q)
+                    || table
+                        .schema
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(q));
+                let col_hit = cols.iter().any(|c| c.name.to_lowercase().contains(q));
+                if !table_hit && !col_hit {
+                    continue;
+                }
+            }
+            if matched.len() >= limit {
+                truncated = true;
+                break;
+            }
+            matched.push(CatalogTable {
+                schema: table.schema,
+                name: table.name,
+                table_type: table.table_type,
+                columns: Some(cols),
+            });
+        }
+        Ok(CatalogResult {
+            tables: matched,
+            truncated,
+        })
     }
 
     pub async fn sample_rows(

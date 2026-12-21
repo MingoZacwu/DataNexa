@@ -158,6 +158,7 @@ export interface PluginGrant {
 export type PluginGrantUpdate =
   | { action: "delete" }
   | { action: "rename"; name: string }
+  | { action: "set_enabled"; enabled: boolean }
   | { action: "set_connection"; connection_id: string; allowed: boolean }
   | { action: "set_tool"; tool_name: string; allowed: boolean }
   | { action: "set_logs"; allowed: boolean }

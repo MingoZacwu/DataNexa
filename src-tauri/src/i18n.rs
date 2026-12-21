@@ -334,12 +334,24 @@ impl BackendText {
         }
     }
 
-    pub fn circuit_breaker_reason(self, window_minutes: u32, threshold: u32, count: u64) -> String {
-        match self.locale {
-            Locale::ZhCn => format!(
+    pub fn circuit_breaker_reason(
+        self,
+        is_plugin: bool,
+        window_minutes: u32,
+        threshold: u32,
+        count: u64,
+    ) -> String {
+        match (self.locale, is_plugin) {
+            (Locale::ZhCn, true) => format!(
+                "插件授权在 {window_minutes} 分钟内触发 {count} 次拦截（阈值 {threshold} 次），已自动熔断停用。可在访问控制中手动重新启用。"
+            ),
+            (Locale::ZhCn, false) => format!(
                 "访问令牌在 {window_minutes} 分钟内触发 {count} 次拦截（阈值 {threshold} 次），已自动熔断停用。可在访问控制中手动重新启用。"
             ),
-            Locale::En => format!(
+            (Locale::En, true) => format!(
+                "Plugin authorization auto-disabled after {count} denials within {window_minutes} minutes (threshold {threshold}). Re-enable it manually in access control."
+            ),
+            (Locale::En, false) => format!(
                 "Access token auto-disabled after {count} denials within {window_minutes} minutes (threshold {threshold}). Re-enable it manually in access control."
             ),
         }

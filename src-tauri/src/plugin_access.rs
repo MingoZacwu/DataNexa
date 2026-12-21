@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -17,6 +18,25 @@ const WINDOW: Duration = Duration::from_secs(60);
 const RETENTION: Duration = Duration::from_secs(120);
 const COOLDOWN: Duration = Duration::from_secs(5);
 const MAX_TERMINAL: usize = 64;
+const EVENT_CAPACITY: usize = 128;
+
+#[derive(Clone, Debug)]
+pub enum PluginEvent {
+    GrantUpdated {
+        grant_id: String,
+        revision: u64,
+        status: String,
+        expires_at: DateTime<Utc>,
+    },
+    GrantRevoked {
+        grant_id: String,
+    },
+    CatalogChanged,
+    WriteStatusChanged {
+        grant_id: String,
+        status: crate::write_operations::WriteStatus,
+    },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccessError {
@@ -76,6 +96,7 @@ struct StoredGrant {
 pub enum GrantUpdate {
     Delete,
     Rename { name: String },
+    SetEnabled { enabled: bool },
     SetConnection {
         connection_id: String,
         allowed: bool,
@@ -247,11 +268,22 @@ impl Store {
     }
 }
 
-#[derive(Default)]
 pub struct PluginAccess {
     path: Option<PathBuf>,
     unavailable: bool,
     state: Arc<Mutex<Store>>,
+    events: broadcast::Sender<PluginEvent>,
+}
+
+impl Default for PluginAccess {
+    fn default() -> Self {
+        Self {
+            path: None,
+            unavailable: false,
+            state: Arc::new(Mutex::new(Store::default())),
+            events: broadcast::channel(EVENT_CAPACITY).0,
+        }
+    }
 }
 
 impl PluginAccess {
@@ -296,6 +328,7 @@ impl PluginAccess {
                 grants,
                 ..Store::default()
             })),
+            events: broadcast::channel(EVENT_CAPACITY).0,
         })
     }
 
@@ -303,6 +336,23 @@ impl PluginAccess {
         Self {
             unavailable: true,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn subscribe_events(&self) -> broadcast::Receiver<PluginEvent> {
+        self.events.subscribe()
+    }
+
+    pub(crate) fn emit_catalog_changed(&self) {
+        let _ = self.events.send(PluginEvent::CatalogChanged);
+    }
+
+    pub(crate) fn emit_write_status(&self, status: crate::write_operations::WriteStatus) {
+        if status.token_id.starts_with("plugin:") {
+            let _ = self.events.send(PluginEvent::WriteStatusChanged {
+                grant_id: status.token_id.clone(),
+                status,
+            });
         }
     }
 
@@ -330,12 +380,92 @@ impl PluginAccess {
         let digest = token_digest(bearer)?;
         let store = self.lock()?;
         let mut matched = None;
+        let mut paused = false;
         for stored in store.grants.values() {
-            if constant_eq(&stored.digest, &digest) && stored.grant.is_active() {
+            if constant_eq(&stored.digest, &digest) && !stored.grant.is_deleted() {
+                if stored.grant.is_active() {
+                    matched = Some(&stored.grant);
+                } else if stored.grant.status == "paused" && stored.grant.expires_at > Utc::now() {
+                    paused = true;
+                }
+            }
+        }
+        if let Some(grant) = matched {
+            Ok(grant.clone())
+        } else if paused {
+            Err(error("grant_paused"))
+        } else {
+            Err(error("invalid_credential"))
+        }
+    }
+
+    pub fn authenticate_revocable(&self, bearer: &str) -> Result<PluginGrant, AccessError> {
+        let digest = token_digest(bearer)?;
+        let store = self.lock()?;
+        let mut matched = None;
+        for stored in store.grants.values() {
+            if constant_eq(&stored.digest, &digest) && !stored.grant.is_deleted() {
                 matched = Some(&stored.grant);
             }
         }
         matched.cloned().ok_or_else(|| error("invalid_credential"))
+    }
+
+    pub fn renew(&self, bearer: &str) -> Result<PluginGrant, AccessError> {
+        let digest = token_digest(bearer)?;
+        let mut store = self.lock()?;
+        let mut target_id = None;
+        for (id, stored) in &store.grants {
+            if constant_eq(&stored.digest, &digest) && stored.grant.is_active() {
+                target_id = Some(id.clone());
+            }
+        }
+        let id = target_id.ok_or_else(|| error("invalid_credential"))?;
+        let mut grants = store.grants.clone();
+        let grant = &mut grants.get_mut(&id).ok_or_else(|| error("invalid_credential"))?.grant;
+        grant.expires_at = Utc::now() + TimeDelta::days(90);
+        let updated = grant.clone();
+        self.persist(&grants)?;
+        store.grants = grants;
+        drop(store);
+        let _ = self.events.send(PluginEvent::GrantUpdated {
+            grant_id: updated.id.clone(),
+            revision: updated.revision,
+            status: updated.status.clone(),
+            expires_at: updated.expires_at,
+        });
+        Ok(updated)
+    }
+
+    pub fn pause_if_active(&self, id: &str) -> Result<bool, AccessError> {
+        let mut store = self.lock()?;
+        let Some(existing) = store.grants.get(id) else {
+            return Ok(false);
+        };
+        if !existing.grant.is_active() {
+            return Ok(false);
+        }
+        let mut grants = store.grants.clone();
+        let grant = &mut grants.get_mut(id).ok_or_else(|| error("not_found"))?.grant;
+        grant.status = "paused".into();
+        grant.revision = grant
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| error("unavailable"))?;
+        let snapshot = grant.clone();
+        self.persist(&grants)?;
+        store.grants = grants;
+        if let Some(cancellation) = store.active_calls.remove(id) {
+            cancellation.cancel();
+        }
+        drop(store);
+        let _ = self.events.send(PluginEvent::GrantUpdated {
+            grant_id: snapshot.id,
+            revision: snapshot.revision,
+            status: snapshot.status,
+            expires_at: snapshot.expires_at,
+        });
+        Ok(true)
     }
 
     pub(crate) fn call_cancellation(
@@ -603,7 +733,8 @@ impl PluginAccess {
             }
             return Ok(());
         }
-        let deleted_authorization = if matches!(action, GrantUpdate::Delete) {
+        let is_delete = matches!(action, GrantUpdate::Delete);
+        let deleted_authorization = if is_delete {
             let deleted = grants.get_mut(id).ok_or_else(|| error("not_found"))?;
             if deleted.grant.is_deleted() {
                 return Err(error("not_found"));
@@ -614,6 +745,9 @@ impl PluginAccess {
             Self::apply_permissions(&mut grants, id, action)?;
             None
         };
+        let updated_snapshot = (!is_delete)
+            .then(|| grants.get(id).map(|stored| stored.grant.clone()))
+            .flatten();
         self.persist(&grants)?;
         store.grants = grants;
         // A retry of the original onboarding must not report a deleted grant
@@ -624,6 +758,19 @@ impl PluginAccess {
         if let Some(cancellation) = store.active_calls.remove(id) {
             cancellation.cancel();
         }
+        drop(store);
+        if is_delete {
+            let _ = self.events.send(PluginEvent::GrantRevoked {
+                grant_id: id.to_owned(),
+            });
+        } else if let Some(grant) = updated_snapshot {
+            let _ = self.events.send(PluginEvent::GrantUpdated {
+                grant_id: grant.id,
+                revision: grant.revision,
+                status: grant.status,
+                expires_at: grant.expires_at,
+            });
+        }
         Ok(())
     }
 
@@ -632,20 +779,36 @@ impl PluginAccess {
     pub fn clear_connection_write_grants(&self, connection_id: &str) -> Result<(), AccessError> {
         let mut store = self.lock()?;
         let mut grants = store.grants.clone();
-        let mut changed = false;
+        let mut touched = Vec::new();
         for stored in grants.values_mut() {
             if stored.grant.write_grants.remove(connection_id).is_some() {
                 if !stored.grant.is_deleted() {
                     stored.grant.revision = stored.grant.revision.saturating_add(1);
+                    touched.push(stored.grant.clone());
                 }
-                changed = true;
             }
         }
-        if !changed {
-            return Ok(());
+        if touched.is_empty() && grants.len() == store.grants.len() {
+            // Check if any deleted grant had a stale entry (defensive).
+            let any_removed = store
+                .grants
+                .values()
+                .any(|s| s.grant.write_grants.contains_key(connection_id));
+            if !any_removed {
+                return Ok(());
+            }
         }
         self.persist(&grants)?;
         store.grants = grants;
+        drop(store);
+        for grant in touched {
+            let _ = self.events.send(PluginEvent::GrantUpdated {
+                grant_id: grant.id,
+                revision: grant.revision,
+                status: grant.status,
+                expires_at: grant.expires_at,
+            });
+        }
         Ok(())
     }
 
@@ -655,11 +818,24 @@ impl PluginAccess {
         action: GrantUpdate,
     ) -> Result<(), AccessError> {
         let grant = &mut grants.get_mut(id).ok_or_else(|| error("not_found"))?.grant;
+        if let GrantUpdate::SetEnabled { enabled } = action {
+            if grant.is_deleted() || grant.expires_at <= Utc::now() {
+                return Err(error("permission_denied"));
+            }
+            grant.status = if enabled { "active" } else { "paused" }.into();
+            grant.revision = grant
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| error("unavailable"))?;
+            return Ok(());
+        }
         if !grant.is_active() {
             return Err(error("permission_denied"));
         }
         match action {
-            GrantUpdate::Delete | GrantUpdate::Rename { .. } => return Err(error("invalid_request")),
+            GrantUpdate::Delete | GrantUpdate::Rename { .. } | GrantUpdate::SetEnabled { .. } => {
+                return Err(error("invalid_request"))
+            }
             GrantUpdate::SetConnection {
                 connection_id,
                 allowed,

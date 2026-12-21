@@ -1603,6 +1603,7 @@ impl WriteManagerInner {
                     changed
                 };
                 for (status, sql, reason) in changed {
+                    state.plugin_access.emit_write_status(status.clone());
                     let name = config
                         .connections
                         .iter()

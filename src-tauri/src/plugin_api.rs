@@ -1,7 +1,10 @@
-use crate::{plugin_access::PluginGrant, state::AppState};
+use crate::{
+    plugin_access::{GrantUpdate, PluginEvent, PluginGrant},
+    state::AppState,
+};
 use anyhow::Context;
 use axum::{
-    body::{to_bytes, Body},
+    body::{to_bytes, Body, Bytes},
     extract::{Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
@@ -10,7 +13,7 @@ use axum::{
 };
 use serde_json::{json, Map, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
@@ -22,15 +25,18 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
-    time::{sleep, timeout, Sleep},
+    sync::{broadcast::error::RecvError, OwnedSemaphorePermit, Semaphore},
+    time::{sleep, timeout, Instant as TokioInstant, Sleep},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const REVISION: u32 = 1;
+const REVISION: u32 = 2;
 const BODY_LIMIT: usize = 256 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const IDLE_CONNECTION_TIMEOUT: Duration = Duration::from_secs(75);
+const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
+const MAX_SSE_PER_GRANT: usize = 4;
 
 #[derive(Default)]
 pub(crate) struct ListenerRuntime {
@@ -76,7 +82,10 @@ pub(crate) async fn apply(app: &Arc<AppState>, prepared: PreparedListener) {
     let state = Arc::new(Api {
         app: app.clone(),
         host: format!("127.0.0.1:{port}"),
-        requests: Semaphore::new(16),
+        requests: Arc::new(Semaphore::new(24)),
+        long_polls: Arc::new(Semaphore::new(16)),
+        event_streams: Arc::new(Semaphore::new(16)),
+        grant_streams: Arc::new(Mutex::new(HashMap::new())),
         rate: Mutex::new((Instant::now(), 0)),
         logs: runtime.logs.clone(),
     });
@@ -85,7 +94,7 @@ pub(crate) async fn apply(app: &Arc<AppState>, prepared: PreparedListener) {
         let result = axum::serve(
             LoopbackListener {
                 listener,
-                connections: Arc::new(Semaphore::new(32)),
+                connections: Arc::new(Semaphore::new(64)),
             },
             Router::new().fallback(dispatch).with_state(state),
         )
@@ -111,20 +120,26 @@ impl Listener for LoopbackListener {
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
-            let (stream, addr) = match self.listener.accept().await {
-                Ok(pair) => pair,
+            let permit = match self.connections.clone().acquire_owned().await {
+                Ok(permit) => permit,
                 Err(_) => {
                     sleep(Duration::from_millis(100)).await;
                     continue;
                 }
             };
-            let Ok(permit) = self.connections.clone().try_acquire_owned() else {
-                continue;
+            let (stream, addr) = match self.listener.accept().await {
+                Ok(pair) => pair,
+                Err(_) => {
+                    drop(permit);
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
             };
+            let _ = stream.set_nodelay(true);
             return (
                 BoundedIo {
                     stream,
-                    deadline: Box::pin(sleep(Duration::from_secs(75))),
+                    deadline: Box::pin(sleep(IDLE_CONNECTION_TIMEOUT)),
                     _permit: permit,
                 },
                 addr,
@@ -144,12 +159,18 @@ struct BoundedIo {
 }
 
 impl BoundedIo {
-    fn expired(&mut self, cx: &mut TaskContext<'_>) -> io::Result<()> {
+    fn check_idle(&mut self, cx: &mut TaskContext<'_>) -> io::Result<()> {
         if self.deadline.as_mut().poll(cx).is_ready() {
             Err(io::ErrorKind::TimedOut.into())
         } else {
             Ok(())
         }
+    }
+
+    fn refresh_idle(&mut self) {
+        self.deadline
+            .as_mut()
+            .reset(TokioInstant::now() + IDLE_CONNECTION_TIMEOUT);
     }
 }
 
@@ -159,8 +180,13 @@ impl AsyncRead for BoundedIo {
         cx: &mut TaskContext<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        self.expired(cx)?;
-        Pin::new(&mut self.stream).poll_read(cx, buf)
+        self.check_idle(cx)?;
+        let before = buf.filled().len();
+        let poll = Pin::new(&mut self.stream).poll_read(cx, buf);
+        if matches!(&poll, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            self.refresh_idle();
+        }
+        poll
     }
 }
 
@@ -170,17 +196,21 @@ impl AsyncWrite for BoundedIo {
         cx: &mut TaskContext<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.expired(cx)?;
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        self.check_idle(cx)?;
+        let poll = Pin::new(&mut self.stream).poll_write(cx, buf);
+        if matches!(&poll, Poll::Ready(Ok(written)) if *written > 0) {
+            self.refresh_idle();
+        }
+        poll
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        self.expired(cx)?;
+        self.check_idle(cx)?;
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        self.expired(cx)?;
+        self.check_idle(cx)?;
         Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
@@ -188,22 +218,47 @@ impl AsyncWrite for BoundedIo {
 struct Api {
     app: Arc<AppState>,
     host: String,
-    requests: Semaphore,
+    requests: Arc<Semaphore>,
+    long_polls: Arc<Semaphore>,
+    event_streams: Arc<Semaphore>,
+    grant_streams: Arc<Mutex<HashMap<String, usize>>>,
     rate: Mutex<(Instant, u32)>,
     logs: Arc<Mutex<VecDeque<Log>>>,
 }
 
+struct GrantStreamGuard {
+    grant_id: String,
+    grant_streams: Arc<Mutex<HashMap<String, usize>>>,
+    _global_permit: OwnedSemaphorePermit,
+}
+
+impl Drop for GrantStreamGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.grant_streams.lock() {
+            if let Some(count) = map.get_mut(&self.grant_id) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    map.remove(&self.grant_id);
+                }
+            }
+        }
+    }
+}
+
 struct Log {
     grant: String,
+    connection_id: Option<String>,
     cursor: String,
     at: Instant,
     data: Value,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Fault {
     status: u16,
     code: &'static str,
+    detail: Option<String>,
+    database_code: Option<String>,
     unknown: bool,
 }
 
@@ -213,6 +268,8 @@ fn fault(status: u16, code: &'static str) -> Fault {
     Fault {
         status,
         code,
+        detail: None,
+        database_code: None,
         unknown: false,
     }
 }
@@ -230,7 +287,7 @@ fn access_fault(code: &'static str) -> Fault {
     match code {
         "invalid_request" => invalid(),
         "invalid_credential" => credential(),
-        "permission_denied" => fault(403, code),
+        "permission_denied" | "grant_paused" => fault(403, code),
         "not_found" => fault(404, code),
         "authorization_conflict"
         | "authorization_not_ready"
@@ -248,7 +305,17 @@ fn access_fault(code: &'static str) -> Fault {
 
 async fn dispatch(State(api): State<Arc<Api>>, req: Request) -> Response {
     let id = format!("req_{}", Uuid::new_v4().simple());
+    if req.method() == Method::GET && req.uri().path() == "/plugin-api/v1/events" {
+        return match handle_events(&api, req, &id).await {
+            Ok(response) => response,
+            Err(error) => build_json_response(&id, Err(error)),
+        };
+    }
     let result = handle(&api, req, &id).await;
+    build_json_response(&id, result)
+}
+
+fn build_json_response(id: &str, result: ApiResult) -> Response {
     let (status, envelope) = match result {
         Ok((status, data)) => (status, json!({"request_id": id, "data": data})),
         Err(e) => {
@@ -266,7 +333,17 @@ async fn dispatch(State(api): State<Arc<Api>>, req: Request) -> Response {
                 504 => "Operation timed out.",
                 _ => "Service unavailable.",
             };
-            let mut error = json!({"code": e.code, "message": message, "retryable": !e.unknown && matches!(e.status, 429 | 503 | 504)});
+            let mut error = json!({
+                "code": e.code,
+                "message": message,
+                "retryable": !e.unknown && matches!(e.status, 429 | 503 | 504)
+            });
+            if let Some(detail) = e.detail {
+                error["detail"] = json!(detail);
+            }
+            if let Some(db_code) = e.database_code {
+                error["database_code"] = json!(db_code);
+            }
             if e.unknown {
                 error["outcome_unknown"] = json!(true);
                 error["next_action"] = json!("query_write_status");
@@ -281,7 +358,6 @@ async fn dispatch(State(api): State<Arc<Api>>, req: Request) -> Response {
         .into_response();
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -329,7 +405,7 @@ fn validate_transport(api: &Api, req: &Request) -> Result<(), Fault> {
     if rate.0.elapsed() >= Duration::from_secs(1) {
         *rate = (Instant::now(), 0);
     }
-    if rate.1 >= 100 {
+    if rate.1 >= 250 {
         return Err(fault(429, "rate_limited"));
     }
     rate.1 += 1;
@@ -473,14 +549,173 @@ impl<'de> serde::Deserialize<'de> for StrictJson {
     }
 }
 
+fn format_sse_frame(event: &str, payload: &Value) -> Bytes {
+    Bytes::from(format!("event: {event}\ndata: {payload}\n\n"))
+}
+
+async fn handle_events(api: &Arc<Api>, req: Request, trace: &str) -> Result<Response, Fault> {
+    validate_transport(api, &req)?;
+    no_body(req.headers())?;
+    no_query(req.uri().query())?;
+    let app = &api.app;
+    let token = app.mcp_cancellation_token().await;
+    ready(app, &token).await?;
+    let bearer_token = bearer(req.headers())?;
+    let grant = app
+        .plugin_access
+        .authenticate(bearer_token)
+        .map_err(|e| access_fault(e.code))?;
+    let global_permit = api
+        .event_streams
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| fault(429, "capacity_exceeded"))?;
+    {
+        let mut per_grant = api.grant_streams.lock().map_err(|_| unavailable())?;
+        let count = per_grant.entry(grant.id.clone()).or_insert(0);
+        if *count >= MAX_SSE_PER_GRANT {
+            return Err(fault(429, "capacity_exceeded"));
+        }
+        *count += 1;
+    }
+    let guard = GrantStreamGuard {
+        grant_id: grant.id.clone(),
+        grant_streams: api.grant_streams.clone(),
+        _global_permit: global_permit,
+    };
+    let rx = app.plugin_access.subscribe_events();
+    let initial = format_sse_frame(
+        "connected",
+        &json!({
+            "request_id": trace,
+            "grant_id": grant.id,
+            "revision": grant.revision,
+            "expires_at": grant.expires_at,
+            "service_state": "ready",
+        }),
+    );
+
+    struct StreamState {
+        app: Arc<AppState>,
+        grant_id: String,
+        token: CancellationToken,
+        rx: tokio::sync::broadcast::Receiver<PluginEvent>,
+        initial: Option<Bytes>,
+        done: bool,
+        _guard: GrantStreamGuard,
+    }
+
+    let state = StreamState {
+        app: app.clone(),
+        grant_id: grant.id,
+        token,
+        rx,
+        initial: Some(initial),
+        done: false,
+        _guard: guard,
+    };
+
+    let stream = futures_util::stream::unfold(state, |mut state| async move {
+        if state.done {
+            return None;
+        }
+        if let Some(first) = state.initial.take() {
+            return Some((Ok::<Bytes, io::Error>(first), state));
+        }
+        loop {
+            let heartbeat = sleep(SSE_HEARTBEAT_INTERVAL);
+            tokio::select! {
+                biased;
+                _ = state.token.cancelled() => {
+                    state.done = true;
+                    let service_state = state.app.plugin_service_state().await;
+                    let frame = format_sse_frame("service.stopping", &json!({
+                        "service_state": service_state,
+                    }));
+                    return Some((Ok(frame), state));
+                }
+                recv = state.rx.recv() => {
+                    match recv {
+                        Ok(PluginEvent::GrantRevoked { grant_id }) if grant_id == state.grant_id => {
+                            state.done = true;
+                            let frame = format_sse_frame("grant.revoked", &json!({
+                                "grant_id": grant_id,
+                            }));
+                            return Some((Ok(frame), state));
+                        }
+                        Ok(PluginEvent::GrantUpdated { grant_id, revision, status, expires_at }) if grant_id == state.grant_id => {
+                            if status != "active" {
+                                state.done = true;
+                            }
+                            let frame = format_sse_frame("grant.updated", &json!({
+                                "grant_id": grant_id,
+                                "revision": revision,
+                                "status": status,
+                                "expires_at": expires_at,
+                            }));
+                            return Some((Ok(frame), state));
+                        }
+                        Ok(PluginEvent::CatalogChanged) => {
+                            if !state.app.plugin_access.get(&state.grant_id).is_some_and(|g| g.is_active()) {
+                                return None;
+                            }
+                            let frame = format_sse_frame("connections.changed", &json!({
+                                "timestamp": chrono::Utc::now(),
+                            }));
+                            return Some((Ok(frame), state));
+                        }
+                        Ok(PluginEvent::WriteStatusChanged { grant_id, status }) if grant_id == state.grant_id => {
+                            let receipt = crate::plugin_tools::receipt(status);
+                            let frame = format_sse_frame("write.status_changed", &receipt);
+                            return Some((Ok(frame), state));
+                        }
+                        Ok(_) => continue,
+                        Err(RecvError::Lagged(missed)) => {
+                            let frame = format_sse_frame("resync_required", &json!({
+                                "missed_events": missed,
+                            }));
+                            return Some((Ok(frame), state));
+                        }
+                        Err(RecvError::Closed) => return None,
+                    }
+                }
+                _ = heartbeat => {
+                    if !state.app.plugin_access.get(&state.grant_id).is_some_and(|g| g.is_active()) {
+                        state.done = true;
+                        let frame = format_sse_frame("grant.expired", &json!({
+                            "grant_id": state.grant_id,
+                        }));
+                        return Some((Ok(frame), state));
+                    }
+                    return Some((Ok(Bytes::from_static(b": heartbeat\n\n")), state));
+                }
+            }
+        }
+    });
+
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok(response)
+}
+
 async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
     validate_transport(api, &req)?;
-    let _permit = api
-        .requests
-        .try_acquire()
-        .map_err(|_| fault(429, "capacity_exceeded"))?;
     let app = &api.app;
     if req.method() == Method::GET && req.uri().path() == "/plugin-api/status" {
+        let _permit = api
+            .requests
+            .try_acquire()
+            .map_err(|_| fault(429, "capacity_exceeded"))?;
         no_body(req.headers())?;
         if req.uri().query().is_some() {
             return Err(invalid());
@@ -505,15 +740,38 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
     let headers = &parts.headers;
     match (get, post, segments.as_slice()) {
         (true, _, ["compatibility"]) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             no_body(headers)?;
             ready(app, &token).await?;
             return Ok((
                 200,
-                json!({"supported_major_versions": [1], "revisions_by_major": {"1": REVISION}, "protocol_features": ["authorization_activation", "tool_discovery", "own_logs", "write_receipt_lookup"]}),
+                json!({
+                    "supported_major_versions": [1],
+                    "revisions_by_major": {"1": REVISION},
+                    "protocol_features": [
+                        "authorization_activation",
+                        "tool_discovery",
+                        "own_logs",
+                        "write_receipt_lookup",
+                        "batch_describe",
+                        "catalog_search",
+                        "grant_lifecycle",
+                        "event_stream",
+                        "policy_static_analysis",
+                        "error_details"
+                    ]
+                }),
             ));
         }
         (_, true, ["v1", "authorizations"]) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             let data = object(headers, body, 4096, &token).await?;
             if data.get("agent_version").is_some_and(Value::is_null) {
@@ -549,6 +807,14 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
             return Ok((202, json!(receipt)));
         }
         (_, true, ["v1", "authorizations", id, operation @ ("poll" | "exchange")]) => {
+            let semaphore = if *operation == "poll" {
+                &api.long_polls
+            } else {
+                &api.requests
+            };
+            let _permit = semaphore
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             let id = path_identifier(id)?;
             let data = object(headers, body, 2048, &token).await?;
@@ -577,6 +843,10 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
             return Ok((200, data));
         }
         (_, true, ["v1", "authorizations", id, "activate"]) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             no_body(headers)?;
             let bearer = bearer(headers)?;
@@ -590,12 +860,68 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
             recheck(app, &token, bearer, &grant).await?;
             return Ok((200, json!({"grant_id": grant.id, "status": "active"})));
         }
+        (_, true, ["v1", "grant", "revoke"]) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
+            no_query(query)?;
+            no_body(headers)?;
+            let bearer = bearer(headers)?;
+            ready(app, &token).await?;
+            let grant = app
+                .plugin_access
+                .authenticate_revocable(bearer)
+                .map_err(|e| access_fault(e.code))?;
+            app.writes
+                .invalidate_token(&grant.id)
+                .await
+                .map_err(|_| unavailable())?;
+            let _transaction = app.config_transaction.write().await;
+            app.writes
+                .invalidate_token(&grant.id)
+                .await
+                .map_err(|_| unavailable())?;
+            app.plugin_access
+                .update(&grant.id, GrantUpdate::Delete)
+                .map_err(|e| access_fault(e.code))?;
+            return Ok((200, json!({"grant_id": grant.id, "status": "revoked"})));
+        }
+        (_, true, ["v1", "grant", "renew"]) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
+            no_query(query)?;
+            no_body(headers)?;
+            let bearer = bearer(headers)?;
+            ready(app, &token).await?;
+            let renewed = app
+                .plugin_access
+                .renew(bearer)
+                .map_err(|e| access_fault(e.code))?;
+            recheck(app, &token, bearer, &renewed).await?;
+            return Ok((
+                200,
+                json!({
+                    "grant_id": renewed.id,
+                    "status": "active",
+                    "revision": renewed.revision,
+                    "expires_at": renewed.expires_at,
+                }),
+            ));
+        }
         _ => {}
     }
+
     let route = match (get, post, segments.as_slice()) {
         (true, _, ["v1", "status"]) => Route::Status,
         (true, _, ["v1", "tools"]) => Route::Discover,
         (true, _, ["v1", "logs"]) => Route::Logs,
+        (true, _, ["v1", "connections", id, "catalog"]) => Route::Catalog(id),
+        (_, true, ["v1", "connections", id, "tables", "batch-describe"]) => {
+            Route::BatchDescribe(id)
+        }
         (true, _, ["v1", "connections"]) => Route::Tool(
             "datanexa_list_connections",
             "connections.list",
@@ -670,35 +996,174 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
         ),
         _ => return Err(fault(404, "not_found")),
     };
+
     let bearer = bearer(headers)?;
     let grant = app
         .plugin_access
         .authenticate(bearer)
         .map_err(|e| access_fault(e.code))?;
-    let result = match route {
+
+    match route {
         Route::Status => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             no_body(headers)?;
+            recheck(app, &token, bearer, &grant).await?;
             Ok((
                 200,
-                json!({"grant_id": grant.id, "app_version": env!("CARGO_PKG_VERSION"), "revision": REVISION, "expires_at": grant.expires_at}),
+                json!({"grant_id": grant.id, "app_version": env!("CARGO_PKG_VERSION"), "revision": REVISION, "grant_revision": grant.revision, "expires_at": grant.expires_at}),
             ))
         }
         Route::Discover => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_query(query)?;
             no_body(headers)?;
-            Ok((
-                200,
-                json!({"tools": crate::plugin_tools::discover(app, &grant).await}),
-            ))
+            let tools = crate::plugin_tools::discover(app, &grant).await;
+            recheck(app, &token, bearer, &grant).await?;
+            Ok((200, json!({"tools": tools})))
         }
         Route::Logs => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             no_body(headers)?;
             if !grant.logs_allowed {
                 return Err(fault(403, "permission_denied"));
             }
             let retention_days = app.config.read().await.settings.audit_retention_days;
-            Ok((200, log_page(api, &grant.id, query, retention_days)?))
+            let page = log_page(api, &grant.id, query, retention_days)?;
+            recheck(app, &token, bearer, &grant).await?;
+            Ok((200, page))
+        }
+        Route::BatchDescribe(raw_connection_id) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
+            no_query(query)?;
+            let connection_id = path_identifier(raw_connection_id)?.into_owned();
+            let args = object(headers, body, BODY_LIMIT, &token).await?;
+            let targets = parse_batch_tables(&args)?;
+            recheck(app, &token, bearer, &grant).await?;
+            let started = Instant::now();
+            let execution = token.child_token();
+            let _cancel = execution.clone().drop_guard();
+            let revoked = app
+                .plugin_access
+                .call_cancellation(&grant)
+                .map_err(|e| access_fault(e.code))?;
+            let operation = timeout(
+                REQUEST_TIMEOUT,
+                crate::plugin_tools::execute_batch_describe(
+                    app,
+                    &grant,
+                    &connection_id,
+                    targets,
+                    execution,
+                ),
+            );
+            let result = tokio::select! {
+                biased;
+                _ = revoked.cancelled() => Err(fault(403, "permission_denied")),
+                outcome = operation => match outcome {
+                    Ok(value) => value.map_err(tool_fault),
+                    Err(_) => Err(fault(504, "operation_timeout")),
+                },
+            };
+            let retention_days = app.config.read().await.settings.audit_retention_days;
+            let result = match recheck(app, &token, bearer, &grant).await {
+                Ok(()) => result,
+                Err(err) => Err(err),
+            };
+            crate::mcp::emit_mcp_tool_call_completed(app, result.is_err());
+            log_event(
+                api,
+                &grant.id,
+                Some(&connection_id),
+                trace,
+                "tables.batch_describe",
+                started,
+                &result,
+                retention_days,
+            )?;
+            result
+        }
+        Route::Catalog(raw_connection_id) => {
+            let _permit = api
+                .requests
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
+            no_body(headers)?;
+            let connection_id = path_identifier(raw_connection_id)?.into_owned();
+            let params = query_map_full(query, &["q"], &["limit"], &["include_columns"])?;
+            integer(&params, "limit", 1, 200)?;
+            let search_query = optional_text(&params, "q")?.map(str::to_owned);
+            if search_query
+                .as_deref()
+                .is_some_and(|q| q.chars().count() > 128 || q.chars().any(char::is_control))
+            {
+                return Err(invalid());
+            }
+            let include_columns = params
+                .get("include_columns")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let limit = params
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100) as usize;
+            recheck(app, &token, bearer, &grant).await?;
+            let started = Instant::now();
+            let execution = token.child_token();
+            let _cancel = execution.clone().drop_guard();
+            let revoked = app
+                .plugin_access
+                .call_cancellation(&grant)
+                .map_err(|e| access_fault(e.code))?;
+            let operation = timeout(
+                REQUEST_TIMEOUT,
+                crate::plugin_tools::execute_catalog(
+                    app,
+                    &grant,
+                    &connection_id,
+                    search_query,
+                    include_columns,
+                    limit,
+                    execution,
+                ),
+            );
+            let result = tokio::select! {
+                biased;
+                _ = revoked.cancelled() => Err(fault(403, "permission_denied")),
+                outcome = operation => match outcome {
+                    Ok(value) => value.map_err(tool_fault),
+                    Err(_) => Err(fault(504, "operation_timeout")),
+                },
+            };
+            let retention_days = app.config.read().await.settings.audit_retention_days;
+            let result = match recheck(app, &token, bearer, &grant).await {
+                Ok(()) => result,
+                Err(err) => Err(err),
+            };
+            crate::mcp::emit_mcp_tool_call_completed(app, result.is_err());
+            log_event(
+                api,
+                &grant.id,
+                Some(&connection_id),
+                trace,
+                "catalog.search",
+                started,
+                &result,
+                retention_days,
+            )?;
+            result
         }
         Route::Tool(tool, capability, parameter, shape) => {
             let mut args = if post {
@@ -716,9 +1181,26 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
                 }
             };
             shape.validate(&args)?;
+            let is_long_poll = matches!(shape, Shape::Receipt | Shape::Lookup)
+                && args
+                    .get("wait_ms")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|wait| wait > 0);
+            let semaphore = if is_long_poll {
+                &api.long_polls
+            } else {
+                &api.requests
+            };
+            let _permit = semaphore
+                .try_acquire()
+                .map_err(|_| fault(429, "capacity_exceeded"))?;
             if let Some((key, value)) = parameter {
                 args.insert(key.into(), json!(path_identifier(value)?));
             }
+            let log_connection_id = args
+                .get("connection_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             recheck(app, &token, bearer, &grant).await?;
             let started = Instant::now();
             let execution = token.child_token();
@@ -741,22 +1223,26 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
             );
             let result = tokio::select! {
                 biased;
-                _ = revoked.cancelled() => Err(Fault { status: 403, code: "permission_denied", unknown: submitted }),
-                result = operation => match result {
-                Ok(value) => value.map_err(|e| Fault {
-                    status: e.status,
-                    code: e.code,
-                    unknown: e.outcome_unknown,
-                }),
-                Err(_) => Err(Fault {
-                    status: 504,
-                    code: if submitted {
-                        "submit_timeout"
-                    } else {
-                        "operation_timeout"
-                    },
+                _ = revoked.cancelled() => Err(Fault {
+                    status: 403,
+                    code: "permission_denied",
+                    detail: None,
+                    database_code: None,
                     unknown: submitted,
                 }),
+                result = operation => match result {
+                    Ok(value) => value.map_err(tool_fault),
+                    Err(_) => Err(Fault {
+                        status: 504,
+                        code: if submitted {
+                            "submit_timeout"
+                        } else {
+                            "operation_timeout"
+                        },
+                        detail: None,
+                        database_code: None,
+                        unknown: submitted,
+                    }),
                 },
             };
             let retention_days = app.config.read().await.settings.audit_retention_days;
@@ -772,23 +1258,34 @@ async fn handle(api: &Api, req: Request, trace: &str) -> ApiResult {
             log_event(
                 api,
                 &grant.id,
+                log_connection_id.as_deref(),
                 trace,
                 capability,
                 started,
                 &result,
                 retention_days,
             )?;
-            return result;
+            result
         }
-    };
-    recheck(app, &token, bearer, &grant).await?;
-    result
+    }
+}
+
+fn tool_fault(error: crate::plugin_tools::ToolError) -> Fault {
+    Fault {
+        status: error.status,
+        code: error.code,
+        detail: error.detail,
+        database_code: error.database_code,
+        unknown: error.outcome_unknown,
+    }
 }
 
 enum Route<'a> {
     Status,
     Discover,
     Logs,
+    BatchDescribe(&'a str),
+    Catalog(&'a str),
     Tool(
         &'static str,
         &'static str,
@@ -858,6 +1355,29 @@ impl Shape {
             Self::Write => validate_write(data),
         }
     }
+}
+
+fn parse_batch_tables(data: &Map<String, Value>) -> Result<Vec<(Option<String>, String)>, Fault> {
+    fields(data, &["tables"], &[])?;
+    let list = data
+        .get("tables")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    if list.is_empty() || list.len() > 50 {
+        return Err(invalid());
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for entry in list {
+        let obj = entry.as_object().ok_or_else(invalid)?;
+        fields(obj, &["table"], &["schema"])?;
+        let table = identifier(required_text(obj, "table")?)?.to_owned();
+        let schema = optional_text(obj, "schema")?
+            .map(identifier)
+            .transpose()?
+            .map(str::to_owned);
+        out.push((schema, table));
+    }
+    Ok(out)
 }
 
 fn validate_write(data: &Map<String, Value>) -> Result<(), Fault> {
@@ -991,8 +1511,20 @@ fn query_map(
     strings: &[&str],
     integers: &[&str],
 ) -> Result<Map<String, Value>, Fault> {
+    query_map_full(query, strings, integers, &[])
+}
+
+fn query_map_full(
+    query: Option<&str>,
+    strings: &[&str],
+    integers: &[&str],
+    booleans: &[&str],
+) -> Result<Map<String, Value>, Fault> {
     let mut result = Map::new();
     if let Some(query) = query {
+        if query.is_empty() {
+            return Ok(result);
+        }
         if query.len() > 2048 {
             return Err(invalid());
         }
@@ -1000,12 +1532,21 @@ fn query_map(
             let (key, value) = pair.split_once('=').ok_or_else(invalid)?;
             let value = urlencoding::decode(value).map_err(|_| invalid())?;
             let value = if strings.contains(&key) {
+                if value.is_empty() {
+                    return Err(invalid());
+                }
                 json!(value)
             } else if integers.contains(&key)
                 && !value.is_empty()
                 && value.bytes().all(|b| b.is_ascii_digit())
             {
                 json!(value.parse::<u64>().map_err(|_| invalid())?)
+            } else if booleans.contains(&key) {
+                match value.as_ref() {
+                    "true" => json!(true),
+                    "false" => json!(false),
+                    _ => return Err(invalid()),
+                }
             } else {
                 return Err(invalid());
             };
@@ -1041,9 +1582,11 @@ fn log_ttl(retention_days: u32) -> Duration {
     Duration::from_secs(u64::from(retention_days.min(7)) * 24 * 60 * 60)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn log_event(
     api: &Api,
     grant: &str,
+    connection_id: Option<&str>,
     id: &str,
     operation: &str,
     started: Instant,
@@ -1083,12 +1626,22 @@ fn log_event(
         Err(e) if matches!(e.status, 401 | 403 | 404) => "denied",
         Err(_) => "error",
     };
-    let mut data = json!({"timestamp": chrono::Utc::now(), "request_id": id, "operation": operation, "outcome": outcome, "duration_ms": started.elapsed().as_millis() as u64});
+    let mut data = json!({
+        "timestamp": chrono::Utc::now(),
+        "request_id": id,
+        "operation": operation,
+        "outcome": outcome,
+        "duration_ms": started.elapsed().as_millis() as u64
+    });
+    if let Some(cid) = connection_id {
+        data["connection_id"] = json!(cid);
+    }
     if let Err(e) = result {
         data["error_code"] = json!(e.code);
     }
     logs.push_back(Log {
         grant: grant.into(),
+        connection_id: connection_id.map(str::to_owned),
         cursor: Uuid::new_v4().simple().to_string(),
         at: Instant::now(),
         data,
@@ -1102,16 +1655,22 @@ fn log_page(
     query: Option<&str>,
     retention_days: u32,
 ) -> Result<Value, Fault> {
-    let query = query_map(query, &["cursor"], &["limit"])?;
+    let query = query_map(query, &["cursor", "connection_id"], &["limit"])?;
     integer(&query, "limit", 1, 100)?;
     let limit = query.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
     let cursor = optional_text(&query, "cursor")?;
+    let connection_filter = optional_text(&query, "connection_id")?
+        .map(identifier)
+        .transpose()?;
     let mut logs = api
         .logs
         .lock()
         .map_err(|_| fault(503, "audit_unavailable"))?;
     logs.retain(|log| log.at.elapsed() < log_ttl(retention_days));
-    let mut own = logs.iter().rev().filter(|entry| entry.grant == grant);
+    let mut own = logs.iter().rev().filter(|entry| {
+        entry.grant == grant
+            && connection_filter.is_none_or(|cid| entry.connection_id.as_deref() == Some(cid))
+    });
     if let Some(cursor) = cursor {
         own.find(|entry| entry.cursor == cursor)
             .ok_or_else(|| fault(410, "cursor_expired"))?;

@@ -1223,6 +1223,158 @@ impl JdbcManager {
         Ok(response.columns)
     }
 
+    pub async fn describe_tables_batch(
+        &self,
+        config: &ConnectionConfig,
+        vault: &CredentialVault,
+        targets: &[(Option<String>, String)],
+    ) -> anyhow::Result<Vec<crate::db::DescribedTable>> {
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        for (schema, table) in targets {
+            validate_identifier(table)?;
+            if let Some(schema) = schema.as_deref() {
+                validate_identifier(schema)?;
+            }
+        }
+        let mut out = Vec::with_capacity(targets.len());
+        for (schema, table) in targets {
+            match self
+                .describe_table(config, vault, schema.as_deref(), table)
+                .await
+            {
+                Ok(columns) => out.push(crate::db::DescribedTable {
+                    schema: schema.clone(),
+                    table: table.clone(),
+                    status: if columns.is_empty() {
+                        "not_found"
+                    } else {
+                        "ok"
+                    },
+                    columns,
+                }),
+                Err(error)
+                    if error
+                        .downcast_ref::<SidecarError>()
+                        .is_some_and(|sidecar| sidecar.code == "table_not_found") =>
+                {
+                    out.push(crate::db::DescribedTable {
+                        schema: schema.clone(),
+                        table: table.clone(),
+                        status: "not_found",
+                        columns: Vec::new(),
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn search_catalog(
+        &self,
+        config: &ConnectionConfig,
+        vault: &CredentialVault,
+        query: Option<&str>,
+        include_columns: bool,
+        limit: usize,
+    ) -> anyhow::Result<crate::db::CatalogResult> {
+        let tables = self.list_schema(config, vault).await?;
+        let needle = query
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_lowercase);
+
+        if !include_columns {
+            let mut matched = Vec::new();
+            let mut truncated = false;
+            for table in tables {
+                if let Some(q) = &needle {
+                    let hit = table.name.to_lowercase().contains(q)
+                        || table
+                            .schema
+                            .as_deref()
+                            .is_some_and(|s| s.to_lowercase().contains(q));
+                    if !hit {
+                        continue;
+                    }
+                }
+                if matched.len() >= limit {
+                    truncated = true;
+                    break;
+                }
+                matched.push(crate::db::CatalogTable {
+                    schema: table.schema,
+                    name: table.name,
+                    table_type: table.table_type,
+                    columns: None,
+                });
+            }
+            return Ok(crate::db::CatalogResult {
+                tables: matched,
+                truncated,
+            });
+        }
+
+        const JDBC_COLUMN_SCAN_CAP: usize = 50;
+        let mut matched = Vec::new();
+        let mut truncated = false;
+        for (index, table) in tables.into_iter().enumerate() {
+            if index >= JDBC_COLUMN_SCAN_CAP {
+                truncated = true;
+                break;
+            }
+            if validate_identifier(&table.name).is_err()
+                || table
+                    .schema
+                    .as_deref()
+                    .is_some_and(|s| validate_identifier(s).is_err())
+            {
+                continue;
+            }
+            let cols = match self
+                .describe_table(config, vault, table.schema.as_deref(), &table.name)
+                .await
+            {
+                Ok(cols) => cols,
+                Err(error)
+                    if error
+                        .downcast_ref::<SidecarError>()
+                        .is_some_and(|sidecar| sidecar.code == "table_not_found") =>
+                {
+                    Vec::new()
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(q) = &needle {
+                let table_hit = table.name.to_lowercase().contains(q)
+                    || table
+                        .schema
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(q));
+                let col_hit = cols.iter().any(|c| c.name.to_lowercase().contains(q));
+                if !table_hit && !col_hit {
+                    continue;
+                }
+            }
+            if matched.len() >= limit {
+                truncated = true;
+                break;
+            }
+            matched.push(crate::db::CatalogTable {
+                schema: table.schema,
+                name: table.name,
+                table_type: table.table_type,
+                columns: Some(cols),
+            });
+        }
+        Ok(crate::db::CatalogResult {
+            tables: matched,
+            truncated,
+        })
+    }
+
     pub async fn execute_readonly(
         &self,
         config: &ConnectionConfig,

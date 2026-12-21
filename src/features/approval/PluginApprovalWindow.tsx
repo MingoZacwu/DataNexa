@@ -5,7 +5,9 @@ import { Bot, Check, Database, List, Puzzle, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import pluginArt from "../../../resources/approval/approval-plugin.png";
 import brandLogo from "../../../resources/logo.png";
+import { detectThemeMode, resolveTheme, systemTheme } from "../../app/theme";
 import { detectLocale, formatMessage } from "../../i18n";
+import { api } from "../../lib/tauri";
 import { writeMessages } from "../../write-i18n";
 
 interface PluginApproval {
@@ -79,12 +81,22 @@ export function PluginApprovalWindow() {
   useEffect(() => {
     if (!authorizationId) return;
     let disposed = false;
-    void invoke<boolean>("ready_plugin_approval").then((material) => {
+    const show = async () => {
+      const mode = detectThemeMode();
+      const dark = resolveTheme(mode, systemTheme()) === "dark";
+      const [nativeDark, material] = await api.setWindowMaterialTheme(mode === "system" ? null : dark)
+        .catch(() => [dark, false] as const);
       if (disposed || closing.current) return;
-      document.documentElement.dataset.systemMaterial = material === true ? "enabled" : "fallback";
+      const root = document.documentElement;
+      root.dataset.theme = mode;
+      root.dataset.systemMaterial = material ? "enabled" : "fallback";
+      root.classList.toggle("dark", material ? nativeDark : dark);
+      await api.readyPluginApproval();
+      if (disposed || closing.current) return;
       setReady(true);
       bodyRef.current?.focus();
-    }, () => { if (!disposed) close(); });
+    };
+    void show().catch(() => { if (!disposed) close(); });
     return () => { disposed = true; };
   }, [authorizationId, close]);
 

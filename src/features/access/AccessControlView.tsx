@@ -58,8 +58,14 @@ export function AccessControlView({
   const selected = tokens.find((token) => token.id === selectedId) ?? tokens[0];
 
   useEffect(() => {
+    if (selectedId.startsWith("plugin:")) {
+      setSubject("plugins");
+      setPluginId(selectedId);
+      void plugins.refresh();
+      return;
+    }
     if (selected && selected.id !== selectedId) onSelectedIdChange(selected.id);
-  }, [selected, selectedId, onSelectedIdChange]);
+  }, [selected, selectedId, onSelectedIdChange, plugins.refresh]);
 
   useEffect(() => {
     if (createRequest > 0) {
@@ -131,7 +137,7 @@ export function AccessControlView({
               : <div className="empty-state" role="status">{pt.loading}</div>)}
             {plugins.grants?.length === 0 && <AccessListEmpty label={pt.empty} />}
             {plugins.grants?.map((grant) => (
-              <div className={clsx("access-token-row access-plugin-row", grant.id === selectedPlugin?.id && "selected")} key={grant.id}>
+              <div className={clsx("access-token-row access-plugin-row", grant.id === selectedPlugin?.id && "selected", grant.status !== "active" && "disabled")} key={grant.id}>
                 <button type="button" className="access-token-select" onClick={() => setPluginId(grant.id)}>
                   <span className="token-glyph"><Plug size={17} /></span>
                   <span className="access-token-copy">
@@ -140,6 +146,9 @@ export function AccessControlView({
                   </span>
                 </button>
                 {grant.status !== "awaiting_activation" && <div className="row-actions">
+                  {(grant.status === "active" || grant.status === "paused") && (
+                    <IconTooltip label={grant.status === "active" ? t.access.disable : t.access.enable}><button type="button" className={clsx("icon-button connection-toggle-button", grant.status !== "active" && "off")} onClick={() => { void plugins.update(grant.id, { action: "set_enabled", enabled: grant.status !== "active" }).then((ok) => { if (!ok) onPluginPermissionError(pt.failed); }); }} disabled={plugins.busy} aria-label={grant.status === "active" ? t.access.disable : t.access.enable}><Power size={16} /></button></IconTooltip>
+                  )}
                   <IconTooltip label={pt.rename}><button type="button" className="icon-button" onClick={() => openPluginDialog(grant, "rename")} disabled={plugins.busy} aria-label={pt.rename}><Pencil size={16} /></button></IconTooltip>
                   <IconTooltip label={pt.delete}><button type="button" className="icon-button danger" onClick={() => openPluginDialog(grant, "delete")} disabled={plugins.busy} aria-label={pt.delete}><Trash2 size={16} /></button></IconTooltip>
                 </div>}
