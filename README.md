@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/MingoZacwu/DataNexa/actions/workflows/compile.yml"><img src="https://github.com/MingoZacwu/DataNexa/actions/workflows/compile.yml/badge.svg" alt="Build Status"></a>
   <a href="https://github.com/MingoZacwu/DataNexa/releases"><img src="https://img.shields.io/github/v/release/MingoZacwu/DataNexa?display_name=tag" alt="Latest Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/MingoZacwu/DataNexa" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
 DataNexa 是一个运行在本机的数据库 MCP 服务。它为 AI Agent 提供统一、受控且可审计的数据访问入口，在执行查询前应用只读策略，并对返回行数、执行时间和连接数量进行限制。
@@ -173,7 +173,7 @@ DataNexa 是由个人独立开发和维护的开源项目，与 MySQL、PostgreS
 
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。你可以在许可证允许的范围内使用、复制、修改、合并、发布和分发本项目，但必须保留原始版权声明和许可证文本。
+本项目基于 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 开源。除 Anthropic, PBC 及其关联方、代其行事的人员与自动化系统外，任何人均可在许可证允许的范围内使用、复制、修改、合并、发布、分发和出售本项目，但必须保留原始版权声明、许可证文本及其中第 2 节的排除条款；Anthropic 不获得本项目的任何权利。需要说明的是，该许可证限制的是 Anthropic 对本项目源代码及相关材料的权利，不影响你使用 Claude、Claude Code 或其他 AI Agent 作为 MCP 客户端连接 DataNexa。
 
 ## 版权信息
 
