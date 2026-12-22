@@ -18,6 +18,15 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
+<p align="center">
+  <a href="https://mitncpulse.dev/#repo/MingoZacwu/DataNexa">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://mitncpulse.dev/badges/trending/1292036695/rankings-lang-dark.svg">
+      <img src="https://mitncpulse.dev/badges/trending/1292036695/rankings-lang.svg" alt="MITNC Pulse" width="250" height="55">
+    </picture>
+  </a>
+</p>
+
 DataNexa is a local database MCP service. It provides AI agents with a unified, controlled, and auditable data access gateway, applying read-only policies before queries are executed and enforcing limits on returned rows, execution time, and connection count.
 
 DataNexa natively supports SQLite, MySQL, and PostgreSQL, and connects to more databases through JDBC support (technical preview). Its desktop application is built with Tauri, React, and Rust.

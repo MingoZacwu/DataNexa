@@ -18,6 +18,15 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
+<p align="center">
+  <a href="https://mitncpulse.dev/#repo/MingoZacwu/DataNexa">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://mitncpulse.dev/badges/trending/1292036695/rankings-lang-dark.svg">
+      <img src="https://mitncpulse.dev/badges/trending/1292036695/rankings-lang.svg" alt="MITNC Pulse" width="250" height="55">
+    </picture>
+  </a>
+</p>
+
 DataNexa 是一个运行在本机的数据库 MCP 服务。它为 AI Agent 提供统一、受控且可审计的数据访问入口，在执行查询前应用只读策略，并对返回行数、执行时间和连接数量进行限制。
 
 DataNexa 原生支持 SQLite、MySQL 和 PostgreSQL，并通过 JDBC 支持(技术预览)连接更多数据库。桌面端基于 Tauri、React 与 Rust 构建。
