@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import clsx from "clsx";
-import { AlertTriangle, Coffee, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, ShieldMinus, Trash2, Wrench, X } from "lucide-react";
+import { AlertTriangle, Coffee, Copy, Database, Filter, Home, LifeBuoy, Logs, PenLine, Plus, RefreshCw, Settings, ShieldCheck, ShieldMinus, Trash2, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent } from "react";
 import brandLogoUrl from "../resources/logo.png";
@@ -1368,7 +1368,16 @@ function App({ firstRun }: { firstRun: boolean }) {
                 )}
                 {snapshot && activeView === "overview" && (
                   <div className="top-icon-actions">
-                    <LanguageSwitcher t={t} locale={locale} disabled={isBusy("settings")} onChange={(next) => void changeLocale(next)} />
+                    <IconTooltip label={t.overview.copyAgentConfig}>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        onClick={copyAgentPrompt}
+                        aria-label={t.overview.copyAgentConfig}
+                      >
+                        <Copy size={17} />
+                      </button>
+                    </IconTooltip>
                   </div>
                 )}
                 {snapshot && activeView === "write-center" && (
@@ -1388,6 +1397,9 @@ function App({ firstRun }: { firstRun: boolean }) {
                 )}
                 {activeView !== "help" && (
                   <div className={clsx("top-icon-actions", activeView === "connections" && emergencyDisconnect && "emergency-active")}>
+                    {snapshot && activeView === "overview" && (
+                      <LanguageSwitcher t={t} locale={locale} disabled={isBusy("settings")} onChange={(next) => void changeLocale(next)} />
+                    )}
                     {snapshot && activeView === "connections" && (
                       <IconTooltip label={emergencyDisconnect ? t.connections.emergencyRestore : t.connections.emergencyDisable}>
                         <button
@@ -1447,6 +1459,7 @@ function App({ firstRun }: { firstRun: boolean }) {
                     recentEvents={recentEvents}
                     onAdd={openNewConnection}
                     onOpenConnections={() => setActiveView("connections")}
+                    onOpenTools={() => setActiveView("tools")}
                     onOpenAudit={() => setActiveView("audit")}
                     onSelectAudit={setSelectedAudit}
                     onCopyAgentPrompt={copyAgentPrompt}
