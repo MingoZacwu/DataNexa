@@ -18,6 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { DATABASE_LOGOS } from "../../app/assets";
 import { auditStatusTone, dbTypeLabel, toolDisplayName } from "../../app/utils";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 import { IconTooltip, PanelIconAction } from "../../components/ui";
 import { formatMessage, type I18nMessages, type Locale } from "../../i18n";
 import type { AppSnapshot, AuditEvent, ConnectionConfig } from "../../types";
@@ -468,6 +469,7 @@ export function OverviewView({
     hero.classList.toggle("is-pinned", clamped > 0.2);
     if (bottomMist) bottomMist.style.opacity = `${clamp01(1 - clamped * 1.45).toFixed(3)}`;
     if (chevron) chevron.style.transform = `rotate(${(180 * clamped).toFixed(1)}deg)`;
+
   }, []);
 
   const stepSpring = useCallback((now: number) => {
@@ -1068,7 +1070,7 @@ export function OverviewView({
 
         <div className="overview-logs-body">
           {visibleLogs.length === 0 ? (
-            <div className="overview-log-empty">{t.audit.emptyCompact}</div>
+            <ListEmptyArt label={t.audit.emptyCompact} />
           ) : (
             visibleLogs.map((event) => {
               const tone = auditStatusTone(event);

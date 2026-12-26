@@ -8,6 +8,7 @@ import { writeMessages } from "../../write-i18n";
 import type { ConnectionConfig, DatabaseType, JdbcDriverBundle } from "../../types";
 import { DATABASE_LOGOS } from "../../app/assets";
 import { defaultPort, updateScrollFade, useScrollFade } from "../../app/utils";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 import { Field, FormSection, IconTooltip, StatusPill } from "../../components/ui";
 import { api } from "../../lib/tauri";
 import { suggestJdbcUrl } from "./jdbc-templates";
@@ -61,7 +62,7 @@ export function ConnectionsView({
         </div>
         <div className="connection-list page-scroll-list">
         {connections.length === 0 ? (
-          <div className="empty-state">{t.connections.empty}</div>
+          <ListEmptyArt label={t.connections.empty} />
         ) : (
           connections.map((connection) => (
             <ConnectionRow

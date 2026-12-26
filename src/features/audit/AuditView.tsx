@@ -7,6 +7,7 @@ import type { AccessTokenInfo, AuditEvent, ConnectionConfig, McpToolInfo } from 
 import type { AuditFilters } from "../../app/types";
 import { auditStatusLabel, auditStatusTone, statusLabel, toolDisplayName } from "../../app/utils";
 import { StatusPill } from "../../components/ui";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 import { auditReasonText, auditStatusFilterMatches, auditWriteStatusGroupLabel, auditWriteStatusGroups, auditWriteNextStep, auditWriteText } from "./audit-write-text";
 import { writeMessages, writeToolName } from "../../write-i18n";
 
@@ -136,7 +137,7 @@ export function AuditView({ t, locale, events, tokens, tools, connections, filte
         </div>
         <div className="audit-table-body" ref={auditBodyRef}>
           {filteredEvents.length === 0 ? (
-            <div className="empty-state">{t.audit.empty}</div>
+            <ListEmptyArt label={t.audit.empty} />
           ) : (
             pageEvents.map((event) => (
               <button type="button" className="audit-row audit-button" key={event.id} onClick={() => onSelect(event)}>

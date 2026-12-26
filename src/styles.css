@@ -3287,6 +3287,14 @@ pre {
   overflow: auto;
 }
 
+.audit-table-body > .list-empty-art {
+  height: 100%;
+}
+
+.connection-list.page-scroll-list:has(> .list-empty-art) {
+  flex: 1;
+}
+
 .audit-row {
   display: grid;
   grid-template-columns: 145px minmax(170px, 1.3fr) minmax(92px, .5fr) minmax(140px, 1fr) 80px minmax(150px, 1.05fr);
@@ -3725,8 +3733,8 @@ pre {
 .access-browser, .access-inspector { min-height: 0; padding: 0; overflow: hidden; }
 .access-browser { display: flex; flex-direction: column; }
 .access-token-list { flex: 1; overflow: auto; }
-.access-list-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 18px 16px 24px; color: var(--muted); font-size: 12px; text-align: center; }
-.access-list-empty img {
+.list-empty-art { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 18px 16px 24px; color: var(--muted); font-size: 12px; text-align: center; }
+.list-empty-art img {
   display: block;
   width: 132px;
   height: 132px;
@@ -3738,11 +3746,11 @@ pre {
     drop-shadow(0 2px 4px rgb(27 52 86 / 9%))
     drop-shadow(0 12px 20px rgb(27 52 86 / 15%));
 }
-.access-list-empty p { margin: 0; }
-:root.dark .access-list-empty {
+.list-empty-art p { margin: 0; }
+:root.dark .list-empty-art {
   color: color-mix(in srgb, var(--ink) 45%, var(--muted));
 }
-:root.dark .access-list-empty img {
+:root.dark .list-empty-art img {
   filter:
     drop-shadow(0 3px 6px rgb(0 0 0 / 26%))
     drop-shadow(0 14px 24px rgb(0 0 0 / 44%));

@@ -9,6 +9,7 @@ import { api, isTauri } from "../../lib/tauri";
 import type { AppSnapshot, ConnectionConfig, WriteGrantInput, WriteOperation, WriteSchema, WriteTable, WriteTarget } from "../../types";
 import { pickerFailureKind, pickerFailureTitle, writeErrorText, writeMessages, writeReasonDetail, writeToolsEnabled } from "../../write-i18n";
 import { DATABASE_LOGOS } from "../../app/assets";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 import { IconTooltip, StatusPill, SwitchField } from "../../components/ui";
 import { pluginMessages, usePluginGrants } from "../access/plugin-grants";
 import "./write-center.css";
@@ -255,7 +256,7 @@ export function WriteCenterView({ locale, snapshot, drafts, onDraftsChange, sele
           </div>
           <div className="connection-list page-scroll-list">
             {connections.length === 0
-              ? <div className="empty-state">{t.noConnections}</div>
+              ? <ListEmptyArt label={t.noConnections} />
               : connections.map((connection) => {
                 const subtitle = connection.type === "jdbc" ? connection.jdbc_url ?? "" : connection.database;
                 const active = connection.id === selected?.id;

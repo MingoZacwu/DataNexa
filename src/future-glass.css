@@ -4022,6 +4022,13 @@ input:where([type="checkbox"], [type="radio"]):focus,
 
 :root.dark .about-bottom-aurora { --about-bottom-aurora-strength: 15%; }
 
+/* WKWebView composites these low-alpha sRGB halos in the display color space,
+   so the same tint percentage reads lighter than on Windows WebView2. Keep the
+   Windows-tuned value and raise the macOS light-mode density separately. */
+:root:not(.dark)[data-platform="macos"] .workspace > .about-bottom-aurora {
+  --about-bottom-aurora-strength: 20%;
+}
+
 .about-bottom-aurora.is-active {
   opacity: 1;
   visibility: visible;

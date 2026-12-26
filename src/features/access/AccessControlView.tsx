@@ -12,7 +12,7 @@ import { DATABASE_LOGOS } from "../../app/assets";
 import { enabledAccessTokens, toolDisplayName, toolIcon } from "../../app/utils";
 import { IconTooltip, StatusPill } from "../../components/ui";
 import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
-import { AccessListEmpty } from "./AccessListEmpty";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 
 type PermissionTab = "connections" | "tools";
 type TokenDialogMode = "create" | "rename" | "rotate" | "delete" | null;
@@ -112,7 +112,7 @@ export function AccessControlView({
                 <p>{t.access.authenticationRequiredText}</p>
                 <button type="button" className="button primary" onClick={onEnableAuthentication} disabled={busy}><KeyRound size={16} />{t.access.enableAuthentication}</button>
               </section>
-            ) : tokens.length === 0 ? <AccessListEmpty label={t.access.emptyList} /> : (
+            ) : tokens.length === 0 ? <ListEmptyArt label={t.access.emptyList} /> : (
               <div className="access-token-rows">
                 {tokens.map((token) => (
                   <div className={clsx("access-token-row", token.id === selected?.id && "selected", !token.enabled && "disabled")} key={token.id}>
@@ -135,7 +135,7 @@ export function AccessControlView({
             {!plugins.grants && (plugins.loadFailed
               ? <div className="empty-state" role="alert">{pt.loadFailed} <button type="button" className="button ghost" onClick={() => void plugins.refresh()}>{pt.retry}</button></div>
               : <div className="empty-state" role="status">{pt.loading}</div>)}
-            {plugins.grants?.length === 0 && <AccessListEmpty label={pt.empty} />}
+            {plugins.grants?.length === 0 && <ListEmptyArt label={pt.empty} />}
             {plugins.grants?.map((grant) => (
               <div className={clsx("access-token-row access-plugin-row", grant.id === selectedPlugin?.id && "selected", grant.status !== "active" && "disabled")} key={grant.id}>
                 <button type="button" className="access-token-select" onClick={() => setPluginId(grant.id)}>

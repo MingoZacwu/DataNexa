@@ -52,6 +52,7 @@ import type { UpdateState } from "../../lib/updater";
 import type { EffectiveTheme, SettingsTab, ThemeMode } from "../../app/types";
 import { formatBytes, updateScrollFade, useScrollFade } from "../../app/utils";
 import { Field, IconTooltip, StatusPill, SwitchField } from "../../components/ui";
+import { ListEmptyArt } from "../../components/EmptyStateArt";
 import { ThemeModeControl } from "../../components/chrome";
 import { MAVEN_REPOSITORIES } from "../connections/jdbc-templates";
 import { CapsuleDock } from "../../components/capsule-dock/CapsuleDock";
@@ -1323,7 +1324,7 @@ function DriverManagement({
           {!status ? (
             <div className="empty-state">{t.settings.runtimeChecking}</div>
           ) : status.drivers.length === 0 ? (
-            <div className="empty-state">{t.settings.noJdbcDrivers}</div>
+            <ListEmptyArt label={t.settings.noJdbcDrivers} />
           ) : status.drivers.map((driver) => (
             <div className="driver-row" key={driver.bundle_id}>
               <div className="driver-row-main">
